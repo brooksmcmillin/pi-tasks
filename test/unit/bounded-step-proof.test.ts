@@ -25,7 +25,10 @@ function required<T>(value: T | undefined): T {
 	return value;
 }
 
-async function harness(uniqueCriterion = false) {
+async function harness(
+	uniqueCriterion = false,
+	plan?: Record<string, unknown>,
+) {
 	const tools = new Map<string, ToolDefinition<Record<string, unknown>>>();
 	const events: TaskEvent[] = [];
 	const inputs: EvidenceAssessmentInput[] = [];
@@ -81,30 +84,33 @@ async function harness(uniqueCriterion = false) {
 		assertSchema(tool.parameters, params);
 		return tool.execute("call", params, undefined, undefined, ctx);
 	};
-	const planned = await call("task_plan", {
-		title: "Bounded fixtures then final PR gate",
-		objective: boundedObjective,
-		acceptance_criteria: [
-			finalCriterion.text,
-			...(uniqueCriterion ? ["Separate review obligation"] : []),
-		],
-		plan_steps: [
-			{
-				text: boundedStep.text,
-				expectedOutput: boundedStep.expectedOutput,
-				criterionRefs: [1],
-				allowedActions: ["Add and verify focused fixtures"],
-			},
-			{
-				text: "Disposition findings and verify the published head",
-				expectedOutput: finalCriterion.text,
-				criterionRefs: [uniqueCriterion ? 2 : 1],
-				allowedActions: [
-					"Inspect findings, checks and independent review for the fixed head",
-				],
-			},
-		],
-	});
+	const planned = await call(
+		"task_plan",
+		plan ?? {
+			title: "Bounded fixtures then final PR gate",
+			objective: boundedObjective,
+			acceptance_criteria: [
+				finalCriterion.text,
+				...(uniqueCriterion ? ["Separate review obligation"] : []),
+			],
+			plan_steps: [
+				{
+					text: boundedStep.text,
+					expectedOutput: boundedStep.expectedOutput,
+					criterionRefs: [1],
+					allowedActions: ["Add and verify focused fixtures"],
+				},
+				{
+					text: "Disposition findings and verify the published head",
+					expectedOutput: finalCriterion.text,
+					criterionRefs: [uniqueCriterion ? 2 : 1],
+					allowedActions: [
+						"Inspect findings, checks and independent review for the fixed head",
+					],
+				},
+			],
+		},
+	);
 	expect(planned.isError).not.toBe(true);
 	return {
 		call,
@@ -136,6 +142,94 @@ const finalObservations = {
 
 // Controlled judgments prove registered-route behavior, not model accuracy.
 describe("bounded step proof versus final acceptance", () => {
+	it.each([
+		{
+			first: "Commit the validated candidate locally",
+			second: "Publish the commit and open the PR",
+			criteria: ["The PR is open at the validated commit"],
+			observation: "git rev-parse HEAD returned abc123; no push or PR yet.",
+		},
+		{
+			first: "Execute the focused validation suite",
+			second: "Write the validation report",
+			criteria: [
+				"The validation suite passed",
+				"The report records its result",
+			],
+			observation: "The retained validation log records 11 passed, 0 failed.",
+		},
+	])(
+		"verifies $first without claiming unrelated outcomes",
+		async ({ first, second, criteria, observation }) => {
+			const report = criteria.length === 2;
+			const h = await harness(false, {
+				title: `${first}, then ${second}`,
+				objective: criteria.join("; "),
+				acceptance_criteria: criteria,
+				plan_steps: [first, second].map((text) => ({
+					text,
+					expectedOutput: text,
+					allowedActions: [text],
+				})),
+			});
+			const verify = (step: number, output: string, criterion_ids?: string[]) =>
+				h.call("task_verify_step", {
+					task_id: "T1",
+					step_id: `T1-S${step}`,
+					...(criterion_ids ? { criterion_ids } : {}),
+					references: [`fixture/step-${step}.log`],
+					type: "note",
+					level: "static_read",
+					summary: output,
+					quality: {
+						source: "retained fixture",
+						command: `cat fixture/step-${step}.log`,
+						verifier: "tool",
+						reproducible: true,
+						artifactRefs: [`fixture/step-${step}.log`],
+						observedOutput: output,
+					},
+				});
+			const result = await verify(
+				1,
+				observation,
+				report ? ["T1-AC1"] : undefined,
+			);
+			expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+			expect(h.task().planSteps.map((s) => s.status)).toEqual([
+				"done",
+				"active",
+			]);
+			if (!report) {
+				expect(h.inputs[0]?.contract?.criteria).toEqual([]);
+				expect(h.task().acceptanceCriteria[0]?.status).toBe("pending");
+				expect(
+					(
+						await h.call("task_complete", {
+							task_id: "T1",
+							summary: "Published",
+							evidence_ids: ["E1"],
+						})
+					).isError,
+				).toBe(true);
+				return;
+			}
+			const written = await verify(
+				2,
+				"The retained report records 11 passed, 0 failed and cites the execution log.",
+				["T1-AC2"],
+			);
+			expect(written.isError, JSON.stringify(written.content)).not.toBe(true);
+			expect(h.inputs[1]?.contract?.criteria.map((c) => c.id)).toEqual([
+				"T1-AC2",
+			]);
+			expect(h.task().acceptanceCriteria.map((c) => c.evidenceIds)).toEqual([
+				["E1"],
+				["E2"],
+			]);
+		},
+	);
+
 	it.each(["single", "batch", "empty-selection"])(
 		"advances %s step proof without final acceptance, including retry and resume",
 		async (route) => {
