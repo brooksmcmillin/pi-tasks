@@ -835,7 +835,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
     registerGuidedTool(pi, {
         name: "task_verify_step",
         label: "Verify Task Step",
-        description: "Atomically record passing evidence and complete the current atomic plan step. Omitted or empty criterion_ids proves only the step; supply criterion_ids only when this evidence also proves those full acceptance criteria. Later criterion proof may be recorded separately with task_evidence.",
+        description: "Record passing evidence and complete the current atomic step. Pair each claim with the assertion or section checked, observed result (quality.observedOutput) and reference, not just test totals. Omit or leave criterion_ids empty for step-only proof; include only fully proven criteria. Use task_evidence for later proof.",
         promptSnippet: "Record successful evidence and advance the current atomic pi-tasks step in one operation",
         promptGuidelines: [
             "Use task_verify_step for the successful happy path after verifying the current atomic step.",
