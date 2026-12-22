@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Repository overrides take precedence even over git -C in the new worktree.
+git_vars=$(git rev-parse --local-env-vars)
+unset $git_vars
 cd "$(dirname "$0")/.."
 
 if [[ $# != 1 || ! $1 =~ ^[0-9a-f]{40}$ ]]; then
@@ -17,7 +20,7 @@ for pair in origin:brooksmcmillin upstream:nczz; do
 	esac
 done
 for remote in origin upstream; do
-	git fetch --no-tags "$remote" "refs/heads/main:refs/remotes/$remote/main"
+	git fetch --no-tags --no-write-fetch-head "$remote" "refs/heads/main:refs/remotes/$remote/main"
 done
 fork=$(git rev-parse refs/remotes/origin/main)
 if [[ $(git rev-parse refs/remotes/upstream/main) != "$upstream" ]]; then

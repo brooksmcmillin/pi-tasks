@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Use this checkout's Git state, not a hook or wrapper's index.
+git_vars=$(git rev-parse --local-env-vars)
+unset $git_vars
 cd "$(dirname "$0")/.."
 
 if [[ $# != 1 || ! $1 =~ ^[0-9a-f]{40}$ ]]; then
 	echo 'Usage: scripts/check-upstream-sync <full upstream main SHA>' >&2
 	exit 2
 fi
-if [[ $(git rev-parse --verify -q MERGE_HEAD || true) != "$1" ]] && ! git merge-base --is-ancestor "$1" HEAD; then
+head=$(git rev-parse --verify HEAD)
+merge=$(git rev-parse --verify -q MERGE_HEAD || true)
+if [[ $merge != "$1" ]] && ! git merge-base --is-ancestor "$1" "$head"; then
 	echo 'Expected upstream commit as MERGE_HEAD or in HEAD history.' >&2
 	exit 1
 fi
@@ -20,7 +25,14 @@ check_staged() {
 	git diff --cached --check
 }
 check_staged
+tree=$(git write-tree)
 echo 'Fork changes relative to the selected upstream commit:'
 git diff --cached --no-renames --stat "$1"
 npm run release:check
 check_staged
+if [[ $(git rev-parse --verify HEAD) != "$head" ||
+      $(git rev-parse --verify -q MERGE_HEAD || true) != "$merge" ||
+      $(git write-tree) != "$tree" ]]; then
+	echo 'HEAD, merge or staged tree changed during validation.' >&2
+	exit 1
+fi

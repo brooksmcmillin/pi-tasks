@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Disposable repositories; redirect only fetches to local fixtures.
 set -euo pipefail
+git_vars=$(git rev-parse --local-env-vars)
+unset $git_vars
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -22,8 +24,8 @@ git remote add upstream git@github.com:nczz/pi-tasks.git
 git() {
 	if [[ $1 == fetch ]]; then
 		local source=main
-		[[ $3 == upstream ]] && source=incoming
-		command git fetch --no-tags . "refs/heads/$source:refs/remotes/$3/main"
+		[[ $4 == upstream ]] && source=incoming
+		command git fetch "$2" "$3" . "refs/heads/$source:refs/remotes/$4/main"
 	else
 		command git "$@"
 	fi
@@ -32,6 +34,7 @@ export -f git
 reject() {
 	if "$@"; then echo "Unexpected success: $*" >&2; exit 1; fi
 }
+echo sentinel > .git/FETCH_HEAD
 base=$(git rev-parse HEAD)
 git remote set-url upstream https://github.com/other/pi-tasks.git
 reject scripts/prepare-upstream-sync "$base"
@@ -46,8 +49,20 @@ git commit -qam upstream
 sha=$(git rev-parse HEAD)
 git switch -q main
 reject scripts/prepare-upstream-sync "$base"
-reject scripts/check-upstream-sync "$sha"
-[[ ! -d $HOME/.worktrees ]]
+export PI_SDK_ROOT=$tmp
+npm() {
+	[[ $* == 'run release:check' ]] || return 1
+	touch "$HOME/checked"
+	case ${drift:-} in
+		tree) echo late > shared; git add shared ;;
+		merge) git merge --quit ;;
+		head) git commit --allow-empty -qm 'advance HEAD' ;;
+	esac
+}
+export -f npm
+reject scripts/check-upstream-sync "$sha" 2> "$tmp/error"
+grep -F 'Expected upstream commit as MERGE_HEAD or in HEAD history.' "$tmp/error"
+[[ ! -e $HOME/checked && ! -d $HOME/.worktrees ]]
 reject scripts/prepare-upstream-sync "$sha"
 path=$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${sha:0:12}
 [[ $(git -C "$path" rev-parse MERGE_HEAD) == "$sha" ]]
@@ -55,16 +70,21 @@ path=$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${sha:0:12}
 reject scripts/prepare-upstream-sync "$sha"
 [[ -z $(git status --porcelain) ]]
 cd "$path"
-export PI_SDK_ROOT=$tmp
-npm() { [[ $* == 'run release:check' ]] && touch "$HOME/checked"; }
-export -f npm
 reject scripts/check-upstream-sync "$sha"
 [[ ! -e $HOME/checked ]]
 echo resolved > shared
 git add shared
 scripts/check-upstream-sync "$sha"
 [[ -e $HOME/checked ]]
+for drift in tree merge; do
+	reject env drift="$drift" scripts/check-upstream-sync "$sha" 2> "$tmp/error"
+	grep -F 'HEAD, merge or staged tree changed' "$tmp/error"
+	echo resolved > shared
+	git add shared
+done
 cd "$tmp/fork"
+reject env drift=head scripts/check-upstream-sync "$base" 2> "$tmp/error"
+grep -F 'HEAD, merge or staged tree changed' "$tmp/error"
 git switch -q incoming
 git restore --source="$base" shared
 echo new > incoming-file
@@ -72,7 +92,9 @@ git add shared incoming-file
 git commit -qm 'non-overlapping change'
 clean=$(git rev-parse HEAD)
 git switch -q main
-scripts/prepare-upstream-sync "$clean"
+GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" scripts/prepare-upstream-sync "$clean"
+[[ ! -e .git/MERGE_HEAD && -z $(git status --porcelain) ]]
+grep -qx sentinel .git/FETCH_HEAD
 cd "$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${clean:0:12}"
 [[ $(git rev-parse MERGE_HEAD) == "$clean" && $(git rev-parse HEAD) == $(git rev-parse main) ]]
 [[ $(git diff --cached --name-only) == incoming-file ]]

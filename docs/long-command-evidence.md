@@ -62,7 +62,7 @@ with `operation`, `passed`, and the corresponding step identity.
 Run from the repository root:
 
 ```sh
-npx vitest run test/unit/tools.test.ts -t 'disposable task without shell execution'
+npx vitest run test/unit/tools-fork.test.ts -t 'disposable task without shell execution'
 ```
 
 Observed on 2026-11-12: **1 passed**. The rehearsal validates each payload against

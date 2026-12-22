@@ -27,6 +27,7 @@
 		"docs/",
 		"README.md",
 		"CHANGELOG.md",
+		"FORK_CHANGELOG.md",
 		"LICENSE"
 	],
 	"keywords": [
