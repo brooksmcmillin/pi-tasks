@@ -1,0 +1,55 @@
+# Syncing pi-tasks
+
+The weekly [proposal workflow](../.github/workflows/upstream-sync.yml) tracks `nczz/pi-tasks:main`, not tags. It opens a PR but never merges. Use a fork branch for resolutions and rebuilt artifacts; never push to upstream.
+
+## Once per clone
+
+Verify `origin` is `brooksmcmillin/pi-tasks` and `upstream` is `nczz/pi-tasks` with `git remote -v`. If missing, add `git remote add upstream https://github.com/nczz/pi-tasks.git`. Optional settings shared by this clone's worktrees:
+
+```sh
+git config --local remote.pushDefault origin
+git config --local rerere.autoupdate false
+git config --local rerere.enabled true
+git config --local merge.conflictStyle zdiff3
+```
+
+## Prepare an integration
+
+Check for existing integration branches, worktrees and PRs first. Verify the proposal's **live** head owner, branch and SHA, not the SHA in its original body.
+
+```sh
+gh pr view <number> -R brooksmcmillin/pi-tasks --json headRepositoryOwner,headRefName,headRefOid
+sha=<full-head-sha>
+scripts/prepare-upstream-sync "$sha"
+```
+
+The helper checks fetch URLs and both main tips, reports incoming and overlapping paths, then starts a non-committing merge in `~/.worktrees/brooksmcmillin/pi-tasks/upstream-<12-hex>` on `sync/upstream-<12-hex>`. It never commits, pushes or changes settings. Conflicts return nonzero: continue **in the printed worktree**, not by rerunning. Review `git status`, `git rerere diff`, `git diff` and `git diff --cached` including automatic resolutions. Review workflow permissions, instructions, package scripts, lockfile and dependency changes before running imported code. Overlap alone does not identify semantic conflicts.
+
+## What to preserve
+
+Use the [fork contracts](fork-contracts.md) alongside `AGENTS.md`. Keep future fork notes in [FORK_CHANGELOG.md](../FORK_CHANGELOG.md). Prefer sibling tests for independent regressions; adapt existing upstream assertions in place when their behavior changes. Keep runtime changes close to their owner rather than copying upstream modules.
+
+| Behavior | Owner | Regression checks under `test/unit/` unless noted |
+| --- | --- | --- |
+| Selective links, plan repair, ordered rework, optional Nexus planning | `src/tools.ts`, `src/reducer.ts`, `src/render.ts` | `tools-fork.test.ts`, `plan-repair.test.ts`, `rework.test.ts`, `external-task-guidance.test.ts` |
+| Native assessment, exact proof targets, supersession and model-free replay | `src/semantic-assessment.ts`, `src/evidence-contract.ts`, `src/reducer.ts`, `src/store.ts` | `fork-semantic-integration.test.ts`, `bounded-step-proof.test.ts`, `evidence-contract.test.ts`, `tools.test.ts` |
+| Compact events, transcript recovery and historical handoffs | `src/state-events.ts`, `src/rejection-output.ts`, `src/handoff.ts` | `state-events.test.ts`, `rejection-output.test.ts`, `handoff.test.ts` |
+| Continuation ownership, asynchronous waits and lifecycle resets | `index.ts`, `src/continuation.ts`, `src/pickup-ownership.ts` | `continuation.test.ts`, `pickup-coordination.test.ts`, `test/extension.test.ts`; for producer changes also run the [pinned async gate](async-workflow-verification.md) |
+| Opt-in telemetry, pilot and reporting without task authority | `telemetry.ts`, `report.ts`, `src/compaction-*.ts` | `compaction-*.test.ts` |
+| Git installs load tracked compiled output; sync proposals remain non-merging | `package.json`, `dist/`, `.github/workflows/` | `scripts/release-check.sh`, `scripts/test-upstream-sync`, workflow review |
+
+## Validate and deliver
+
+Resolve source and manifest conflicts first. Keep the fork's `dist/index.js` entry point. With Node 22 and npm, rebuild rather than hand-merge generated output. Review deleted or renamed sources for stale artifacts (TypeScript does not delete old files). Stage only reviewed changes, including rebuilt `dist/`.
+
+```sh
+npm ci
+npm run build
+git status --short
+# Review and stage resolutions and generated files before continuing.
+PI_SDK_ROOT=/path/to/node_modules/@earendil-works/pi-coding-agent scripts/check-upstream-sync "$sha"
+```
+
+The check requires the pinned merge or its history, reports the staged tree against upstream, and runs `npm run release:check` (including unit/native tests, compiled parity, package installation and audit). Formatting can write files; review changes and repeat. `scripts/test-upstream-sync` separately exercises the workflow offline with a stub release command. Neither replaces [real Pi dogfood](RELEASE_PROCESS.md).
+
+Commit the merge with the upstream parent intact. Link the proposal in the integration PR against **fork main**. Use a merge commit, not squash or rebase. After delivery, fetch `origin main` and verify `git merge-base --is-ancestor "$sha" origin/main` before retiring the proposal. Recheck its head for newer changes. Generate an up-to-date inventory with `git diff --no-renames --name-status "$sha" origin/main` rather than maintaining a path list.

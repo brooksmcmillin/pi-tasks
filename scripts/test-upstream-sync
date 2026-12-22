@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Disposable repositories; redirect only fetches to local fixtures.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME=$tmp GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
+cd "$tmp"
+git init -q -b main fork
+cd fork
+git config user.name Fixture
+git config user.email fixture@example.com
+mkdir scripts
+cp "$root"/scripts/{prepare,check}-upstream-sync scripts/
+echo base > shared
+git add .
+git commit -qm base
+git branch incoming
+git remote add origin https://github.com/brooksmcmillin/pi-tasks.git
+git remote add upstream git@github.com:nczz/pi-tasks.git
+
+git() {
+	if [[ $1 == fetch ]]; then
+		local source=main
+		[[ $3 == upstream ]] && source=incoming
+		command git fetch --no-tags . "refs/heads/$source:refs/remotes/$3/main"
+	else
+		command git "$@"
+	fi
+}
+export -f git
+reject() {
+	if "$@"; then echo "Unexpected success: $*" >&2; exit 1; fi
+}
+base=$(git rev-parse HEAD)
+git remote set-url upstream https://github.com/other/pi-tasks.git
+reject scripts/prepare-upstream-sync "$base"
+git remote set-url upstream git@github.com:nczz/pi-tasks.git
+scripts/prepare-upstream-sync "$base"
+[[ ! -d $HOME/.worktrees ]]
+echo fork > shared
+git commit -qam fork
+git switch -q incoming
+echo upstream > shared
+git commit -qam upstream
+sha=$(git rev-parse HEAD)
+git switch -q main
+reject scripts/prepare-upstream-sync "$base"
+reject scripts/check-upstream-sync "$sha"
+[[ ! -d $HOME/.worktrees ]]
+reject scripts/prepare-upstream-sync "$sha"
+path=$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${sha:0:12}
+[[ $(git -C "$path" rev-parse MERGE_HEAD) == "$sha" ]]
+[[ $(git -C "$path" diff --name-only --diff-filter=U) == shared ]]
+reject scripts/prepare-upstream-sync "$sha"
+[[ -z $(git status --porcelain) ]]
+cd "$path"
+export PI_SDK_ROOT=$tmp
+npm() { [[ $* == 'run release:check' ]] && touch "$HOME/checked"; }
+export -f npm
+reject scripts/check-upstream-sync "$sha"
+[[ ! -e $HOME/checked ]]
+echo resolved > shared
+git add shared
+scripts/check-upstream-sync "$sha"
+[[ -e $HOME/checked ]]
+cd "$tmp/fork"
+git switch -q incoming
+git restore --source="$base" shared
+echo new > incoming-file
+git add shared incoming-file
+git commit -qm 'non-overlapping change'
+clean=$(git rev-parse HEAD)
+git switch -q main
+scripts/prepare-upstream-sync "$clean"
+cd "$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${clean:0:12}"
+[[ $(git rev-parse MERGE_HEAD) == "$clean" && $(git rev-parse HEAD) == $(git rev-parse main) ]]
+[[ $(git diff --cached --name-only) == incoming-file ]]
+echo 'Sync fixture passed (release command stubbed)'

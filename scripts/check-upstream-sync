@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ $# != 1 || ! $1 =~ ^[0-9a-f]{40}$ ]]; then
+	echo 'Usage: scripts/check-upstream-sync <full upstream main SHA>' >&2
+	exit 2
+fi
+if [[ $(git rev-parse --verify -q MERGE_HEAD || true) != "$1" ]] && ! git merge-base --is-ancestor "$1" HEAD; then
+	echo 'Expected upstream commit as MERGE_HEAD or in HEAD history.' >&2
+	exit 1
+fi
+: "${PI_SDK_ROOT:?Set PI_SDK_ROOT to the installed Pi coding agent package}"
+check_staged() {
+	git diff --exit-code --stat --ignore-submodules=none
+	if [[ -n $(git ls-files --others --exclude-standard) ]]; then
+		echo 'Review untracked files before validation.' >&2
+		exit 1
+	fi
+	git diff --cached --check
+}
+check_staged
+echo 'Fork changes relative to the selected upstream commit:'
+git diff --cached --no-renames --stat "$1"
+npm run release:check
+check_staged
