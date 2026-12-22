@@ -23,7 +23,7 @@ sha=<full-head-sha>
 scripts/prepare-upstream-sync "$sha"
 ```
 
-The helper checks fetch URLs and both main tips, reports incoming and overlapping paths, then starts a non-committing merge in `~/.worktrees/brooksmcmillin/pi-tasks/upstream-<12-hex>` on `sync/upstream-<12-hex>`. It never commits, pushes or changes settings. Conflicts return nonzero: continue **in the printed worktree**, not by rerunning. Review `git status`, `git rerere diff`, `git diff` and `git diff --cached` including automatic resolutions. Review workflow permissions, instructions, package scripts, lockfile and dependency changes before running imported code. Overlap alone does not identify semantic conflicts.
+The helper checks fetch URLs and both main tips, reports incoming and overlapping paths, then starts a non-committing merge in `~/.worktrees/brooksmcmillin/pi-tasks/upstream-<12-hex>` on `sync/upstream-<12-hex>`. It never commits, pushes or changes settings. Conflicts return nonzero: continue **in the printed worktree**, not by rerunning. Review `git status`, `git rerere diff`, `git diff` and `git diff --cached` including automatic resolutions. Review workflow permissions, instructions, package scripts, lockfile and dependency changes before running imported code. Before creating the worktree, the helper uses `git merge-tree --write-tree` (Git 2.38+) to predict conflicts and lists sensitive paths and suggested regression checks. These hints are not exhaustive: a clean preview cannot identify semantic conflicts.
 
 ## What to preserve
 
@@ -51,5 +51,9 @@ PI_SDK_ROOT=/path/to/node_modules/@earendil-works/pi-coding-agent scripts/check-
 ```
 
 The check requires the pinned merge or its history, reports the staged tree against upstream, and runs `npm run release:check` (including unit/native tests, compiled parity, package installation and audit). Formatting can write files; review changes and repeat. `scripts/test-upstream-sync` separately exercises the workflow offline with a stub release command. Neither replaces [real Pi dogfood](RELEASE_PROCESS.md).
+
+The release gate compares `dist/` with a clean temporary build, so obsolete tracked outputs fail even if an in-place rebuild leaves them untouched. Review and remove only confirmed obsolete files.
+
+On macOS, if Git fingerprint tests time out, retain the failures and compare with the unchanged fork base. With Node 22 selected and `PI_SDK_ROOT` exported, use `PATH="$(dirname "$(xcrun --find git)"):$PATH" VITEST_MAX_WORKERS=2 scripts/check-upstream-sync "$sha"` to run the full gate with direct developer Git and fewer workers. Check `node -v` and `git --version` under that PATH. Keep timeouts unchanged; a passing rerun does not establish the original cause.
 
 Commit the merge with the upstream parent intact. Link the proposal in the integration PR against **fork main**. Use a merge commit, not squash or rebase. After delivery, fetch `origin main` and verify `git merge-base --is-ancestor "$sha" origin/main` before retiring the proposal. Recheck its head for newer changes. Generate an up-to-date inventory with `git diff --no-renames --name-status "$sha" origin/main` rather than maintaining a path list.

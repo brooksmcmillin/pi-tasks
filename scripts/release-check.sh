@@ -31,9 +31,14 @@ echo "==> native Pi SDK extension tests"
 npm run test:native
 
 echo "==> build"
-npm run build
+# A clean output directory exposes obsolete files that an in-place tsc leaves behind.
+npm run build -- --outDir "${TMP_ROOT}/generated"
 
 echo "==> committed dist parity"
+if ! git diff --no-index --stat -- "${TMP_ROOT}/generated" dist; then
+	echo 'dist/ differs from a clean build; rebuild and remove obsolete outputs' >&2
+	exit 1
+fi
 DIST_CHANGES="$(git diff --name-only -- dist)"
 DIST_UNTRACKED="$(git ls-files --others --exclude-standard -- dist)"
 if [[ -n "${DIST_CHANGES}" || -n "${DIST_UNTRACKED}" ]]; then
