@@ -235,14 +235,17 @@ Oh My Pi discovers extension packages through the same manifest shape:
 No separate `omp` manifest is required. `pi-tasks` uses the Pi-native APIs that
 Oh My Pi exposes: `registerTool`, `registerCommand`, `appendEntry`,
 `ctx.sessionManager.getBranch()`, `ctx.ui.setStatus`, `ctx.ui.setWidget`, and
-the `session_start`, `session_tree`, and `session_before_compact` lifecycle
-events.
+the `session_start`, `session_switch`, `session_tree`, and
+`session_before_compact` lifecycle events. On an in-process `/new`, `/resume`,
+`ctx.newSession()`, or `ctx.switchSession()`, pi-tasks replays the target branch,
+reconciles the active task tools, and restores conversation-scoped status/widget
+UI before publishing `pi-tasks:state`.
 
 Because Oh My Pi renders model-facing tool guidance from `description` and
 `parameters`, the initial `task_plan` and `task_resume` entrypoints mirror
 their critical guidance into descriptions. Lazily activated controls keep only
-compact descriptions so native Pi can add them without active-only prompt
-metadata.
+compact descriptions. Tool activation is awaited on hosts that return a promise,
+while synchronous legacy implementations remain supported.
 
 ### Review and publication contracts
 
@@ -318,12 +321,12 @@ the same data-handling policy as the active OMP conversation. If all native
 boundaries are unavailable or return invalid output, the mutation fails closed
 with a retry instead of reverting to regex heuristics.
 
-On `session_start` and `session_tree`, pi-tasks performs a static capability
-preflight. It inspects Pi classifier metadata and the presence of Pi chat or OMP
-ephemeral APIs without sending a model request. Healthy sessions stay silent. If
-no native assessor is available, a deduplicated warning and
-`pi-tasks-semantic` status direct the user to `/tasks doctor` before a protected
-mutation can fail.
+On `session_start`, `session_switch`, and `session_tree`, pi-tasks performs a
+static capability preflight. It inspects Pi classifier metadata and the presence
+of Pi chat or OMP ephemeral APIs without sending a model request. Healthy
+sessions stay silent. If no native assessor is available, a deduplicated warning
+and `pi-tasks-semantic` status direct the user to `/tasks doctor` before a
+protected mutation can fail.
 
 `/tasks doctor` displays the three-strategy capability matrix without inference.
 `/tasks doctor live` is an explicit opt-in synthetic assessment that reports the
@@ -725,6 +728,10 @@ configuration or manual sign-off is required.
 - Plan, decomposition, replan, and rework quality is assessed through the native Pi/OMP model boundary. Plan schemas do not accept caller-supplied granularity scores; bounded `allowedActions` remain required guidance.
 - Current-step classification also requires a native assessment; caller flags cannot override the model. Passing evidence uses the same assessment boundary through `task_evidence`, `task_verify_step`, and `task_evidence_batch`.
 - Assessment failures are fail-closed and retryable. Rejected calls persist nothing, consume no task/evidence IDs, and never fall back to keyword regexes.
+- Event timestamps remain ordering metadata, while collision-resistant IDs distinguish writes that occur in the same millisecond. Existing version 1/2 histories replay without deduplicating legacy IDs.
+- Malformed snapshots are rejected atomically: replay keeps the last valid state and reports the skipped entry instead of replacing state with an incomplete snapshot.
+- A failed evidence occurrence is reusable only while unresolved. After a passing rerun explicitly supersedes it, an identical later failure is recorded as a new blocker. Post-commit UI or tool-activation failures return a persisted-mutation warning rather than telling the caller to retry.
+- Blocked and review tasks remain selected until completion or cancellation, so resume guidance targets the existing task and blocker.
 
 ## Completion Gates
 

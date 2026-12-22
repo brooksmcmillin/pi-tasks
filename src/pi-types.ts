@@ -193,7 +193,12 @@ export interface ExtensionAPI {
 		on?(event: string, handler: (data: unknown) => void): () => void;
 	};
 	on(
-		event: "session_start" | "session_tree" | "input" | "session_shutdown",
+		event:
+			| "session_start"
+			| "session_switch"
+			| "session_tree"
+			| "input"
+			| "session_shutdown",
 		handler: (event: unknown, ctx: ExtensionContext) => Promise<void> | void,
 	): void;
 	on(
@@ -242,7 +247,7 @@ export interface ExtensionAPI {
 	appendEntry<T = unknown>(customType: string, data?: T): void;
 	getActiveTools?(): string[];
 	getAllTools?(): Array<{ name: string }>;
-	setActiveTools?(names: string[]): void;
+	setActiveTools?(names: string[]): Promise<void> | void;
 }
 
 export interface ExtensionContext {

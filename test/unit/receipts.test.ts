@@ -247,8 +247,8 @@ describe("routine receipts", () => {
 		expect(result.isError).not.toBe(true);
 		expect(text(result)).toContain("New blockers:");
 		expect(text(result)).toContain("Fixture service unavailable");
-		expect(text(result)).toContain(`Affected task: ${h.id} [blocked]`);
-		expect(h.store.getState().activeTaskId).toBeUndefined();
+		expect(text(result)).toContain(`Task: ${h.id} [blocked]`);
+		expect(h.store.getState().activeTaskId).toBe(h.id);
 		expect(result.details).toEqual(buildTaskResume(h.store.getState()));
 		expect((result.details as TaskResumeContext).blockedTools).toContain(
 			"task_complete",

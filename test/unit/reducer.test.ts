@@ -1171,6 +1171,21 @@ describe("task reducer", () => {
 				supersessionReason: "Passing rerun after formatting",
 			},
 		} satisfies TaskEvent;
+		const regression = {
+			...failedEvidence,
+			id: "regression",
+			evidence: { ...failedEvidence.evidence, id: "E3" },
+		};
+		expect(() =>
+			apply([
+				created(),
+				failedEvidence,
+				supersedingEvidence,
+				regression,
+				stepDone(),
+				complete({ evidenceIds: ["E2"] }),
+			]),
+		).toThrow("Plan step T1-S1 has failing evidence E3");
 		const state = apply([
 			created(),
 			failedEvidence,

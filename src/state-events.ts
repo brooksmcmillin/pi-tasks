@@ -8,6 +8,7 @@ export const TASK_WIDGET_ID = "pi-tasks";
 
 export type TaskStateEventReason =
 	| "session_start"
+	| "session_switch"
 	| "session_tree"
 	| "task_mutation";
 

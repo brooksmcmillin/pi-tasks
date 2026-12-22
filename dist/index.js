@@ -1,6 +1,7 @@
 import { registerTaskCommands } from "./src/commands.js";
 import { registerCompactionPilot } from "./src/compaction-pilot.js";
 import { createContinuationAdvisory } from "./src/continuation.js";
+import { createEventId } from "./src/ids.js";
 import { PICKUP_OWNERSHIP_EVENT, pickupOwnsRecovery, } from "./src/pickup-ownership.js";
 import { buildTaskResume } from "./src/render.js";
 import { createSemanticCapabilityMonitor } from "./src/semantic-capability.js";
@@ -75,17 +76,19 @@ export default function (pi) {
         continuation.reset();
         pilot.reset();
         const result = store.replay(ctx.sessionManager.getBranch());
-        reconcileTaskTools(pi, result.state);
+        await reconcileTaskTools(pi, result.state);
         updateTaskUi(pi, ctx, result.state, reason);
         if (result.malformedEvents.length > 0) {
             ctx.ui.notify(`pi-tasks skipped ${result.malformedEvents.length} malformed event(s)`, "warning");
         }
         await semanticMonitor.refresh(ctx);
     };
-    pi.on("session_start", async (_event, ctx) => {
-        watchAsync(ctx);
-        await replay(ctx, "session_start");
-    });
+    for (const reason of ["session_start", "session_switch"]) {
+        pi.on(reason, async (_event, ctx) => {
+            watchAsync(ctx);
+            await replay(ctx, reason);
+        });
+    }
     pi.on("session_tree", async (_event, ctx) => replay(ctx, "session_tree"));
     pi.on("input", () => {
         continuation.reset();
@@ -135,7 +138,7 @@ export default function (pi) {
             const createdAt = new Date().toISOString();
             const event = {
                 version: 2,
-                id: `snapshot-${createdAt}`,
+                id: createEventId(state.activeTaskId ?? "snapshot", createdAt, "task.snapshot"),
                 type: "task.snapshot",
                 taskId: state.activeTaskId ?? "snapshot",
                 createdAt,

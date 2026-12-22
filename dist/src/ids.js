@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 export class SequentialIdGenerator {
     counters = new Map();
     next(prefix) {
@@ -8,5 +9,5 @@ export class SequentialIdGenerator {
 }
 export function createEventId(taskId, createdAt, type) {
     const safeType = type.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
-    return `${taskId}-${safeType}-${createdAt}`;
+    return `${taskId}-${safeType}-${createdAt}-${randomUUID()}`;
 }

@@ -3,7 +3,7 @@ import type { ExtensionAPI } from "./pi-types.ts";
 export declare const TASK_STATE_EVENT = "pi-tasks:state";
 export declare const TASK_TELEMETRY_EVENT = "pi-tasks:telemetry";
 export declare const TASK_WIDGET_ID = "pi-tasks";
-export type TaskStateEventReason = "session_start" | "session_tree" | "task_mutation";
+export type TaskStateEventReason = "session_start" | "session_switch" | "session_tree" | "task_mutation";
 export interface TaskContextContract {
     version: 1;
     stateVersion?: string;

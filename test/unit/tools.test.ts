@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	MAX_EVIDENCE_OBSERVED_OUTPUT_LENGTH,
 	MAX_EVIDENCE_REFERENCE_LENGTH,
@@ -64,6 +64,59 @@ describe("registered task tools", () => {
 			"Optional Pi-local working aid for Nexus-managed work; never gates external work or closeout. Attach verification evidence to a task and optionally satisfy acceptance criteria.",
 		);
 	});
+
+	it.each([false, true])(
+		"awaits task-tool activation and reports the committed task (activation failed: %s)",
+		async (fail) => {
+			const activationStarted = Promise.withResolvers<void>();
+			const activationGate = Promise.withResolvers<void>();
+			const { activeTools, ctx, tools } = createHarness({
+				dynamicTools: true,
+				setActiveTools: async () => {
+					activationStarted.resolve();
+					await activationGate.promise;
+					if (fail) throw new Error("host unavailable");
+				},
+			});
+			const pending = execute(
+				requireTool(tools, "task_plan"),
+				{
+					title: "Async activation",
+					objective: "Wait for native task-tool activation",
+					acceptance_criteria: ["Task controls are active before return"],
+					plan_steps: [
+						{
+							text: "Activate task controls",
+							expectedOutput: "The active tool roster contains task_update",
+							evidenceRequired: true,
+						},
+					],
+				},
+				ctx,
+			);
+			let settled = false;
+			void pending.then(() => {
+				settled = true;
+			});
+
+			await activationStarted.promise;
+			expect(settled).toBe(false);
+			activationGate.resolve();
+
+			const result = await pending;
+			expect(result.isError).not.toBe(true);
+			if (fail) {
+				expect(result.content[0].text).toContain(
+					"mutation persisted but task tool activation failed: host unavailable",
+				);
+				expect(result.content[0].text).toContain(
+					"Do not retry the committed mutation",
+				);
+			} else {
+				expect(activeTools).toContain("task_update");
+			}
+		},
+	);
 
 	it("uses an omp-compatible task_evidence schema with required quality fields", () => {
 		const { tools } = createHarness();
@@ -1186,6 +1239,149 @@ describe("registered task tools", () => {
 		expect(entries).toHaveLength(before + 1);
 	});
 
+	it("reports a committed update when the widget refresh fails", async () => {
+		let failWidget = false;
+		const { tools, entries, ctx, store } = createHarness({
+			setWidget: () => {
+				if (failWidget) throw new Error("widget failed");
+			},
+		});
+		const plan = requireTool(tools, "task_plan");
+		const update = requireTool(tools, "task_update");
+		const created = await execute(
+			plan,
+			{
+				title: "Post-commit recovery",
+				objective: "Verify post-commit recovery behavior",
+				acceptance_criteria: ["The committed update remains recoverable"],
+				plan_steps: [
+					{
+						text: "Verify the update harness",
+						expectedOutput: "Harness state records the update",
+						criterionIds: ["T1-AC1"],
+						evidenceRequired: true,
+						allowedActions: ["task_update"],
+					},
+				],
+			},
+			ctx,
+		);
+		expect(created.isError, created.content[0]?.text).not.toBe(true);
+
+		failWidget = true;
+		const result = await execute(
+			update,
+			{
+				task_id: "T1",
+				status: "blocked",
+				note: "pause",
+				blocker: {
+					reason: "Waiting for an external dependency",
+					blockedBy: "external",
+					neededToUnblock: "Dependency becomes available",
+				},
+			},
+			ctx,
+		);
+
+		expect(result.isError, result.content[0]?.text).not.toBe(true);
+		expect(result.content[0]?.text).toContain("Updated task T1");
+		expect(result.content[0]?.text).toContain(
+			"mutation persisted but task UI refresh failed: widget failed",
+		);
+		expect(result.content[0]?.text).toContain(
+			"Do not retry the committed mutation",
+		);
+		expect(result.details).toMatchObject({
+			taskId: "T1",
+			status: "blocked",
+			mode: "blocked",
+			recommendedTool: "task_update",
+		});
+		expect(store.getState().activeTaskId).toBe("T1");
+		expect(entries).toHaveLength(2);
+
+		const replayed = createTaskRuntimeStore();
+		replayed.replay(ctx.sessionManager.getBranch());
+		expect(replayed.getState().tasks.T1?.status).toBe("blocked");
+	});
+
+	it("records a new failed occurrence after an identical failure was superseded", async () => {
+		vi.useFakeTimers();
+		try {
+			const { tools, ctx, store } = createHarness();
+			const plan = requireTool(tools, "task_plan");
+			const evidence = requireTool(tools, "task_evidence");
+			await execute(
+				plan,
+				{
+					title: "Regression evidence",
+					objective: "Preserve a failed rerun after a prior recovery",
+					acceptance_criteria: ["The latest gate result remains authoritative"],
+					plan_steps: [
+						{
+							text: "Record the gate result",
+							expectedOutput: "The gate occurrence is retained",
+							evidenceRequired: true,
+							allowedActions: ["task_evidence"],
+						},
+					],
+				},
+				ctx,
+			);
+			const failedParams = {
+				task_id: "T1",
+				type: "review",
+				level: "release_grade_e2e",
+				summary: "techlead gate failed",
+				passed: "false",
+				references: ["techlead gate"],
+				criterion_ids: ["T1-AC1"],
+				step_ids: ["T1-S1"],
+				quality: {
+					source: "techlead gate",
+					reproducible: true,
+					verifier: "user",
+					command: "run techlead gate",
+					artifactRefs: ["techlead gate"],
+					observedOutput: "techlead gate failed",
+				},
+			};
+
+			vi.setSystemTime("2026-06-18T00:00:01.000Z");
+			await execute(evidence, failedParams, ctx);
+			vi.setSystemTime("2026-06-18T00:00:02.000Z");
+			await execute(
+				evidence,
+				{
+					...failedParams,
+					summary: "techlead gate passed",
+					passed: "true",
+					supersedes_evidence_ids: ["E1"],
+					reason: "Passing rerun",
+					quality: {
+						...failedParams.quality,
+						observedOutput: "techlead gate passed",
+					},
+				},
+				ctx,
+			);
+			vi.setSystemTime("2026-06-18T00:00:03.000Z");
+			const regression = await execute(evidence, failedParams, ctx);
+			const task = store.getState().tasks.T1;
+
+			expect(regression.content[0]?.text).toContain("Recorded evidence E3");
+			expect(task.evidence.map((item) => item.id)).toEqual(["E1", "E2", "E3"]);
+			expect(task.planSteps[0].evidenceIds).toContain("E3");
+			expect(task.evidence[2].passed).toBe(false);
+			expect(regression.details).toEqual(
+				expect.objectContaining({ taskId: "T1" }),
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("decomposes a coarse step before execution", async () => {
 		const { tools, ctx, store } = createHarness();
 		const plan = requireTool(tools, "task_plan");
@@ -1586,11 +1782,13 @@ describe("registered task tools", () => {
 		);
 		expect(blocked.isError).not.toBe(true);
 		expect(store.getState().tasks.T1?.status).toBe("blocked");
-		expect(store.getState().activeTaskId).toBeUndefined();
+		expect(store.getState().activeTaskId).toBe("T1");
 		const afterBlock = await execute(resume, {}, ctx);
 		expect(afterBlock.details).toMatchObject({
-			mode: "planning",
-			recommendedTool: "task_plan",
+			taskId: "T1",
+			status: "blocked",
+			mode: "blocked",
+			recommendedTool: "task_update",
 		});
 	});
 
