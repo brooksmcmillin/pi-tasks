@@ -1,5 +1,7 @@
 # pi-tasks
 
+Maintaining this fork? See [upstream sync and regression checks](docs/fork-maintenance.md) and the [fork changelog](FORK_CHANGELOG.md).
+
 > Pi-native execution contracts for AI agents — no more "trust me, it's done."
 
 ## Why pi-tasks?
