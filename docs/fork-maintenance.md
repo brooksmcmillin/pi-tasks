@@ -31,8 +31,8 @@ Use the [fork contracts](fork-contracts.md) alongside `AGENTS.md`. Keep future f
 
 | Behavior | Owner | Regression checks under `test/unit/` unless noted |
 | --- | --- | --- |
-| Selective links, plan repair, ordered rework, optional Nexus planning | `src/tools.ts`, `src/reducer.ts`, `src/render.ts` | `tools-fork.test.ts`, `plan-repair.test.ts`, `rework.test.ts`, `external-task-guidance.test.ts` |
-| Native assessment, exact proof targets, supersession and model-free replay | `src/semantic-assessment.ts`, `src/evidence-contract.ts`, `src/reducer.ts`, `src/store.ts` | `fork-semantic-integration.test.ts`, `bounded-step-proof.test.ts`, `evidence-contract.test.ts`, `tools.test.ts` |
+| Selective links, plan repair, ordered rework, optional Nexus planning | `src/tools.ts`, `src/reducer.ts`, `src/render.ts` | `tools-fork.test.ts`, `tools-fork-contracts.test.ts`, `reducer-fork.test.ts`, `plan-repair.test.ts`, `rework.test.ts`, `external-task-guidance.test.ts` |
+| Native assessment, exact proof targets, supersession and model-free replay | `src/semantic-assessment.ts`, `src/evidence-contract.ts`, `src/reducer.ts`, `src/store.ts` | `fork-semantic-integration.test.ts`, `bounded-step-proof.test.ts`, `evidence-contract.test.ts`, `reducer-fork.test.ts`, `tools-fork-contracts.test.ts`, `tools.test.ts` |
 | Compact events, transcript recovery and historical handoffs | `src/state-events.ts`, `src/rejection-output.ts`, `src/handoff.ts` | `state-events.test.ts`, `rejection-output.test.ts`, `handoff.test.ts` |
 | Continuation ownership, asynchronous waits and lifecycle resets | `index.ts`, `src/continuation.ts`, `src/pickup-ownership.ts` | `continuation.test.ts`, `pickup-coordination.test.ts`, `test/extension.test.ts`; for producer changes also run the [pinned async gate](async-workflow-verification.md) |
 | Opt-in telemetry, pilot and reporting without task authority | `telemetry.ts`, `report.ts`, `src/compaction-*.ts` | `compaction-*.test.ts` |
