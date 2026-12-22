@@ -1648,22 +1648,26 @@ function isSemanticCountChoice(value) {
 function isEvidenceSemanticDecision(value) {
     return (value === "supported" || value === "unsupported" || value === "uncertain");
 }
-function findDuplicateEvidence(task, evidence) {
-    const matches = (existing) => (existing.passed !== false || !isEvidenceSuperseded(task, existing.id)) &&
-        (!evidence.assessedContract ||
-            existing.semanticAssessment?.inputHash ===
-                evidence.semanticAssessment?.inputHash) &&
+// Callers separately enforce assessment provenance for live requests and replay.
+export function matchesEvidence(task, existing, evidence) {
+    return (existing.passed === evidence.passed &&
+        (existing.passed !== false || !isEvidenceSuperseded(task, existing.id)) &&
         existing.type === evidence.type &&
         getEvidenceRole(existing) === getEvidenceRole(evidence) &&
         existing.level === evidence.level &&
-        existing.passed === evidence.passed &&
         existing.summary.trim() === evidence.summary.trim() &&
         normalizedReferences(existing.references) ===
             normalizedReferences(evidence.references) &&
         normalizedReferences(existing.supersedesEvidenceIds ?? []) ===
             normalizedReferences(evidence.supersedesEvidenceIds ?? []) &&
         (existing.supersessionReason?.trim() ?? "") ===
-            (evidence.supersessionReason?.trim() ?? "");
+            (evidence.supersessionReason?.trim() ?? ""));
+}
+function findDuplicateEvidence(task, evidence) {
+    const matches = (existing) => (!evidence.assessedContract ||
+        existing.semanticAssessment?.inputHash ===
+            evidence.semanticAssessment?.inputHash) &&
+        matchesEvidence(task, existing, evidence);
     return (task.evidence.find((existing) => existing.id === evidence.id && matches(existing)) ?? task.evidence.find(matches));
 }
 export function normalizedReferences(references) {

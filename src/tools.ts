@@ -46,8 +46,7 @@ import type {
 } from "./pi-types.ts";
 import {
 	evidenceQualityEqual,
-	isEvidenceSuperseded,
-	normalizedReferences,
+	matchesEvidence,
 	normalizeEvidenceQuality,
 	reduceTaskState,
 	TaskTransitionError,
@@ -1323,17 +1322,8 @@ export function registerTaskTools(
 				const evidence = {
 					contractVersion: 2 as const,
 					id: duplicate?.id ?? nextEvidenceId(state, idGenerator, reservedIds),
-					type: entry.type,
-					role: entry.role ?? "acceptance",
-					level: entry.level,
-					summary: entry.summary,
-					passed: parsePassed(entry.passed),
-					references: entry.references,
+					...evidenceFields(entry),
 					...(entry.quality ? { quality: entry.quality } : {}),
-					...(entry.supersedes_evidence_ids
-						? { supersedesEvidenceIds: entry.supersedes_evidence_ids }
-						: {}),
-					...(entry.reason ? { supersessionReason: entry.reason } : {}),
 				};
 				const links = entry.criterion_ids
 					? { criterionIds: entry.criterion_ids }
@@ -1805,6 +1795,21 @@ function evidenceAssessmentInput(
 	};
 }
 
+function evidenceFields(params: TaskEvidenceFields) {
+	return {
+		type: params.type,
+		role: params.role ?? "acceptance",
+		level: params.level,
+		summary: params.summary,
+		passed: parsePassed(params.passed),
+		references: params.references,
+		...(params.supersedes_evidence_ids
+			? { supersedesEvidenceIds: params.supersedes_evidence_ids }
+			: {}),
+		...(params.reason ? { supersessionReason: params.reason } : {}),
+	};
+}
+
 function evidenceEvent(
 	params: TaskEvidenceParams,
 	evidenceId: string,
@@ -1815,17 +1820,8 @@ function evidenceEvent(
 		evidence: {
 			contractVersion: 2,
 			id: evidenceId,
-			type: params.type,
-			level: params.level,
-			summary: params.summary,
-			passed: parsePassed(params.passed),
-			references: params.references,
+			...evidenceFields(params),
 			quality: params.quality,
-			role: params.role ?? "acceptance",
-			...(params.supersedes_evidence_ids
-				? { supersedesEvidenceIds: params.supersedes_evidence_ids }
-				: {}),
-			...(params.reason ? { supersessionReason: params.reason } : {}),
 		},
 		...(semanticAssessment ? { semanticAssessment } : {}),
 		...(params.criterion_ids ? { criterionIds: params.criterion_ids } : {}),
@@ -2594,9 +2590,10 @@ function findDuplicateEvidenceForParams(
 	params: TaskEvidenceParams & { step_id?: string },
 ): TaskEvidence | undefined {
 	if (!task) return undefined;
-	const passed = parsePassed(params.passed);
+	const candidate = evidenceFields(params);
+	candidate.references ??= [];
 	let inputHash: string | undefined;
-	if (passed === true) {
+	if (candidate.passed === true) {
 		try {
 			inputHash = hashEvidenceAssessmentInput(
 				evidenceAssessmentInput(
@@ -2617,24 +2614,12 @@ function findDuplicateEvidenceForParams(
 			return undefined;
 		}
 	}
-	const references = params.references ?? [];
 	return task.evidence.find(
 		(evidence) =>
-			(passed !== false || !isEvidenceSuperseded(task, evidence.id)) &&
-			(passed !== true ||
+			(candidate.passed !== true ||
 				(evidence.semanticAssessment?.contractVersion === 2 &&
 					evidence.semanticAssessment.inputHash === inputHash)) &&
-			evidence.type === params.type &&
-			(evidence.role ?? "acceptance") === (params.role ?? "acceptance") &&
-			evidence.level === params.level &&
-			evidence.passed === passed &&
-			evidence.summary.trim() === params.summary.trim() &&
-			normalizedReferences(evidence.references) ===
-				normalizedReferences(references) &&
-			normalizedReferences(evidence.supersedesEvidenceIds ?? []) ===
-				normalizedReferences(params.supersedes_evidence_ids ?? []) &&
-			(evidence.supersessionReason?.trim() ?? "") ===
-				(params.reason?.trim() ?? ""),
+			matchesEvidence(task, evidence, candidate),
 	);
 }
 
