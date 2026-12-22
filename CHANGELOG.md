@@ -20,10 +20,23 @@
 - `pi-tasks:state` now publishes a version-2 compact delta/resume contract instead of a full task snapshot. The contract contains the active task, current atomic step, unresolved blockers, evidence gaps, and state version.
 - Weak-model resume guidance now recommends the compound verification tool for the successful current-step path while retaining `task_evidence` and `task_update` for failure, backfill, skip, blocker, and scope workflows.
 
+## [0.3.3] - 2026-12-20
+
+### Fixed
+- Made task-event and compaction-snapshot IDs collision-resistant when distinct writes share the same millisecond.
+- Kept a new failed evidence occurrence after a prior identical failure was superseded, while preserving idempotency for unresolved retries.
+- Rejected structurally invalid task snapshots atomically so replay preserves earlier valid state and reports later malformed entries without crashing.
+- Reported committed mutations as successful when post-commit tool activation or UI refresh fails, and kept blocked tasks selected with actionable recovery guidance.
+
+## [0.3.2] - 2026-12-18
+
 ### Changed
 - Added verified Pi and Oh My Pi install and upgrade guidance for npm and local sources, targeted updates, explicit-version pins, safe checkout updates, build activation, source verification, and host restarts.
 - Removed volatile competitor counters and unsupported uniqueness claims; added source links and refreshed capability summaries.
 
+### Fixed
+- Replayed the target branch and restored task tools, status, widgets, and state events on Oh My Pi `session_switch`, preventing `/new` and in-process `/resume` from leaking the previous conversation's task state.
+- Awaited asynchronous `setActiveTools()` calls before lifecycle replay and task-tool results complete, while retaining synchronous legacy-host compatibility.
 ## [0.3.1] - 2026-10-31
 
 ### Added

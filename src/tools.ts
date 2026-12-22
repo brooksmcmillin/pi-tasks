@@ -46,6 +46,8 @@ import type {
 } from "./pi-types.ts";
 import {
 	evidenceQualityEqual,
+	isEvidenceSuperseded,
+	normalizedReferences,
 	normalizeEvidenceQuality,
 	reduceTaskState,
 	TaskTransitionError,
@@ -289,7 +291,7 @@ const registeredTaskToolNames = new WeakMap<ExtensionAPI, Set<string>>();
 interface ToolActivationApi {
 	getActiveTools(): string[];
 	getAllTools(): Array<{ name: string }>;
-	setActiveTools(names: string[]): void;
+	setActiveTools(names: string[]): Promise<void> | void;
 }
 
 function hasToolActivationApi(
@@ -391,27 +393,31 @@ function configuredTaskTools(
 	return [...names].filter((name) => available.has(name));
 }
 
-function setTaskTools(
+async function setTaskTools(
 	pi: ExtensionAPI,
 	api: ToolActivationApi,
 	taskTools: readonly string[],
-): void {
+): Promise<void> {
 	const available = new Set(configuredTaskTools(pi, api));
+	const active = api.getActiveTools();
 	const next = [
-		...api.getActiveTools().filter((name) => !available.has(name)),
+		...active.filter((name) => !available.has(name)),
 		...taskTools.filter((name) => available.has(name)),
 	];
 	const unique = [...new Set(next)];
 	if (
-		unique.length !== api.getActiveTools().length ||
-		unique.some((name, index) => api.getActiveTools()[index] !== name)
+		unique.length !== active.length ||
+		unique.some((name, index) => active[index] !== name)
 	) {
-		api.setActiveTools(unique);
+		await api.setActiveTools(unique);
 	}
 }
 
 /** Reconciles only registered pi-tasks tools without widening host restrictions. */
-export function reconcileTaskTools(pi: ExtensionAPI, state: TaskState): void {
+export async function reconcileTaskTools(
+	pi: ExtensionAPI,
+	state: TaskState,
+): Promise<void> {
 	const api = getToolActivationApi(pi);
 	if (!api) return;
 	try {
@@ -420,23 +426,19 @@ export function reconcileTaskTools(pi: ExtensionAPI, state: TaskState): void {
 			Object.keys(state.tasks).length > 0
 				? taskTools
 				: TASK_ENTRYPOINT_NAMES.filter((name) => taskTools.includes(name));
-		setTaskTools(pi, api, desired);
+		await setTaskTools(pi, api, desired);
 	} catch {
 		// Older compatible hosts keep their existing all-tools behavior.
 	}
 }
 
-function activateTaskTools(pi: ExtensionAPI): void {
+async function activateTaskTools(pi: ExtensionAPI): Promise<void> {
 	const api = getToolActivationApi(pi);
 	if (!api) return;
-	try {
-		const taskTools = configuredTaskTools(pi, api);
-		const active = api.getActiveTools();
-		const added = taskTools.filter((name) => !active.includes(name));
-		if (added.length > 0) api.setActiveTools([...active, ...added]);
-	} catch {
-		// Persistence succeeded; a legacy host must not turn that success into an error.
-	}
+	const taskTools = configuredTaskTools(pi, api);
+	const active = api.getActiveTools();
+	const added = taskTools.filter((name) => !active.includes(name));
+	if (added.length > 0) await api.setActiveTools([...active, ...added]);
 }
 
 export function registerTaskTools(
@@ -624,7 +626,13 @@ export function registerTaskTools(
 		}),
 		execute: async (_id, params, _signal, _update, ctx) => {
 			const state = store.getState();
-			if (Object.keys(state.tasks).length > 0) activateTaskTools(pi);
+			if (Object.keys(state.tasks).length > 0) {
+				try {
+					await activateTaskTools(pi);
+				} catch {
+					// Resume remains available even if the host cannot activate controls.
+				}
+			}
 			const saved = latestCheckpoint(ctx.sessionManager.getBranch());
 			const recovery =
 				saved && saved.taskId === state.activeTaskId
@@ -2024,12 +2032,13 @@ async function appendAndReport(
 	ctx: ExtensionContext,
 	event: TaskEvent,
 	success: string,
-	onPersisted?: () => void,
+	onPersisted?: () => Promise<void> | void,
 	usage?: ModelUsage,
 	signal?: AbortSignal,
 ): Promise<ToolResult> {
+	const previous = store.getState();
+	let state: TaskState;
 	try {
-		const previous = store.getState();
 		const forkMutation =
 			event.type === "task.replanned" ||
 			event.type === "task.reworked" ||
@@ -2061,28 +2070,9 @@ async function appendAndReport(
 				);
 			}
 		}
-		const state = store.append(event, (customType, data) => {
+		state = store.append(event, (customType, data) => {
 			pi.appendEntry(customType, data);
 		});
-		updateTaskUi(pi, ctx, state, "task_mutation");
-		onPersisted?.();
-		const warning =
-			event.type === "task.completed" && event.forceWithReason
-				? `\nWarning: forced completion: ${event.forceWithReason}`
-				: event.type === "task.evidence_added" &&
-						event.evidence.passed === false
-					? `\nFailed check: ${event.evidence.id}: ${event.evidence.summary}`
-					: "";
-		return {
-			...successResult(
-				store,
-				state,
-				`${success}${warning}`,
-				event.type === "task.created" ? undefined : previous,
-				event.taskId,
-			),
-			...(usage ? { usage } : {}),
-		};
 	} catch (error) {
 		if (error instanceof SemanticAssessmentError) {
 			const tool =
@@ -2102,6 +2092,41 @@ async function appendAndReport(
 			...(usage ? { usage } : {}),
 		};
 	}
+
+	const postCommitWarnings: string[] = [];
+	try {
+		await onPersisted?.();
+	} catch (error) {
+		postCommitWarnings.push(`task tool activation failed: ${errorText(error)}`);
+	}
+	try {
+		updateTaskUi(pi, ctx, state, "task_mutation");
+	} catch (error) {
+		postCommitWarnings.push(`task UI refresh failed: ${errorText(error)}`);
+	}
+	const warnings = [
+		...(event.type === "task.completed" && event.forceWithReason
+			? [`forced completion: ${event.forceWithReason}`]
+			: []),
+		...postCommitWarnings.map(
+			(warning) =>
+				`mutation persisted but ${warning}. Do not retry the committed mutation`,
+		),
+	];
+	const lines = [success, ...warnings.map((warning) => `Warning: ${warning}`)];
+	if (event.type === "task.evidence_added" && event.evidence.passed === false) {
+		lines.push(`Failed check: ${event.evidence.id}: ${event.evidence.summary}`);
+	}
+	return {
+		...successResult(
+			store,
+			state,
+			lines.join("\n"),
+			event.type === "task.created" ? undefined : previous,
+			event.taskId,
+		),
+		...(usage ? { usage } : {}),
+	};
 }
 
 function rejectionResult(
@@ -2595,6 +2620,7 @@ function findDuplicateEvidenceForParams(
 	const references = params.references ?? [];
 	return task.evidence.find(
 		(evidence) =>
+			(passed !== false || !isEvidenceSuperseded(task, evidence.id)) &&
 			(passed !== true ||
 				(evidence.semanticAssessment?.contractVersion === 2 &&
 					evidence.semanticAssessment.inputHash === inputHash)) &&
@@ -2630,14 +2656,6 @@ function criteriaAlreadyLinked(
 			?.evidenceIds.includes(evidence.id),
 	);
 	return criteriaLinked && stepsLinked;
-}
-
-function normalizedReferences(references: string[]): string {
-	return [
-		...new Set(references.map((reference) => reference.trim()).filter(Boolean)),
-	]
-		.sort()
-		.join("\n");
 }
 
 function filterStateByStatus(state: TaskState, status: TaskStatus): TaskState {

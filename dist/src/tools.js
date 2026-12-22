@@ -3,7 +3,7 @@ import { evidenceContract } from "./evidence-contract.js";
 import { handoffSchema, validateHandoff, } from "./handoff.js";
 import { createEventId, SequentialIdGenerator, } from "./ids.js";
 import { isAtMaximumDecompositionDepth, MAX_EVIDENCE_OBSERVED_OUTPUT_LENGTH, MAX_EVIDENCE_REFERENCE_LENGTH, MAX_EVIDENCE_SUMMARY_LENGTH, } from "./model.js";
-import { evidenceQualityEqual, normalizeEvidenceQuality, reduceTaskState, TaskTransitionError, taskMutationAssessmentInput, } from "./reducer.js";
+import { evidenceQualityEqual, isEvidenceSuperseded, normalizedReferences, normalizeEvidenceQuality, reduceTaskState, TaskTransitionError, taskMutationAssessmentInput, } from "./reducer.js";
 import { compactRejectionOutput } from "./rejection-output.js";
 import { COMPACT_REMEDIATION_GUIDANCE, compactRemediationSchema, normalizeReworkInput, } from "./remediation.js";
 import { buildTaskResume, formatTaskFocus, formatTaskList, formatTaskNext, formatTaskReceipt, formatTaskResume, getTaskPlanRecoveryParams, recoveryPlanStep, } from "./render.js";
@@ -119,20 +119,21 @@ function configuredTaskTools(pi, api) {
     const available = new Set(api.getAllTools().map((tool) => tool.name));
     return [...names].filter((name) => available.has(name));
 }
-function setTaskTools(pi, api, taskTools) {
+async function setTaskTools(pi, api, taskTools) {
     const available = new Set(configuredTaskTools(pi, api));
+    const active = api.getActiveTools();
     const next = [
-        ...api.getActiveTools().filter((name) => !available.has(name)),
+        ...active.filter((name) => !available.has(name)),
         ...taskTools.filter((name) => available.has(name)),
     ];
     const unique = [...new Set(next)];
-    if (unique.length !== api.getActiveTools().length ||
-        unique.some((name, index) => api.getActiveTools()[index] !== name)) {
-        api.setActiveTools(unique);
+    if (unique.length !== active.length ||
+        unique.some((name, index) => active[index] !== name)) {
+        await api.setActiveTools(unique);
     }
 }
 /** Reconciles only registered pi-tasks tools without widening host restrictions. */
-export function reconcileTaskTools(pi, state) {
+export async function reconcileTaskTools(pi, state) {
     const api = getToolActivationApi(pi);
     if (!api)
         return;
@@ -141,26 +142,21 @@ export function reconcileTaskTools(pi, state) {
         const desired = Object.keys(state.tasks).length > 0
             ? taskTools
             : TASK_ENTRYPOINT_NAMES.filter((name) => taskTools.includes(name));
-        setTaskTools(pi, api, desired);
+        await setTaskTools(pi, api, desired);
     }
     catch {
         // Older compatible hosts keep their existing all-tools behavior.
     }
 }
-function activateTaskTools(pi) {
+async function activateTaskTools(pi) {
     const api = getToolActivationApi(pi);
     if (!api)
         return;
-    try {
-        const taskTools = configuredTaskTools(pi, api);
-        const active = api.getActiveTools();
-        const added = taskTools.filter((name) => !active.includes(name));
-        if (added.length > 0)
-            api.setActiveTools([...active, ...added]);
-    }
-    catch {
-        // Persistence succeeded; a legacy host must not turn that success into an error.
-    }
+    const taskTools = configuredTaskTools(pi, api);
+    const active = api.getActiveTools();
+    const added = taskTools.filter((name) => !active.includes(name));
+    if (added.length > 0)
+        await api.setActiveTools([...active, ...added]);
 }
 export function registerTaskTools(pi, store, idGenerator = new SequentialIdGenerator()) {
     registerGuidedTool(pi, {
@@ -286,8 +282,14 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
         }),
         execute: async (_id, params, _signal, _update, ctx) => {
             const state = store.getState();
-            if (Object.keys(state.tasks).length > 0)
-                activateTaskTools(pi);
+            if (Object.keys(state.tasks).length > 0) {
+                try {
+                    await activateTaskTools(pi);
+                }
+                catch {
+                    // Resume remains available even if the host cannot activate controls.
+                }
+            }
             const saved = latestCheckpoint(ctx.sessionManager.getBranch());
             const recovery = saved && saved.taskId === state.activeTaskId
                 ? {
@@ -1315,8 +1317,9 @@ async function assessForkMutation(state, event, ctx, signal) {
     }
 }
 async function appendAndReport(pi, store, ctx, event, success, onPersisted, usage, signal) {
+    const previous = store.getState();
+    let state;
     try {
-        const previous = store.getState();
         const forkMutation = event.type === "task.replanned" ||
             event.type === "task.reworked" ||
             event.type === "task.step_verified" ||
@@ -1336,21 +1339,9 @@ async function appendAndReport(pi, store, ctx, event, success, onPersisted, usag
                 throw new TaskTransitionError("Task state or session changed during semantic assessment; retry against current state");
             }
         }
-        const state = store.append(event, (customType, data) => {
+        state = store.append(event, (customType, data) => {
             pi.appendEntry(customType, data);
         });
-        updateTaskUi(pi, ctx, state, "task_mutation");
-        onPersisted?.();
-        const warning = event.type === "task.completed" && event.forceWithReason
-            ? `\nWarning: forced completion: ${event.forceWithReason}`
-            : event.type === "task.evidence_added" &&
-                event.evidence.passed === false
-                ? `\nFailed check: ${event.evidence.id}: ${event.evidence.summary}`
-                : "";
-        return {
-            ...successResult(store, state, `${success}${warning}`, event.type === "task.created" ? undefined : previous, event.taskId),
-            ...(usage ? { usage } : {}),
-        };
     }
     catch (error) {
         if (error instanceof SemanticAssessmentError) {
@@ -1370,6 +1361,33 @@ async function appendAndReport(pi, store, ctx, event, success, onPersisted, usag
             ...(usage ? { usage } : {}),
         };
     }
+    const postCommitWarnings = [];
+    try {
+        await onPersisted?.();
+    }
+    catch (error) {
+        postCommitWarnings.push(`task tool activation failed: ${errorText(error)}`);
+    }
+    try {
+        updateTaskUi(pi, ctx, state, "task_mutation");
+    }
+    catch (error) {
+        postCommitWarnings.push(`task UI refresh failed: ${errorText(error)}`);
+    }
+    const warnings = [
+        ...(event.type === "task.completed" && event.forceWithReason
+            ? [`forced completion: ${event.forceWithReason}`]
+            : []),
+        ...postCommitWarnings.map((warning) => `mutation persisted but ${warning}. Do not retry the committed mutation`),
+    ];
+    const lines = [success, ...warnings.map((warning) => `Warning: ${warning}`)];
+    if (event.type === "task.evidence_added" && event.evidence.passed === false) {
+        lines.push(`Failed check: ${event.evidence.id}: ${event.evidence.summary}`);
+    }
+    return {
+        ...successResult(store, state, lines.join("\n"), event.type === "task.created" ? undefined : previous, event.taskId),
+        ...(usage ? { usage } : {}),
+    };
 }
 function rejectionResult(error, store, event) {
     return rejectedMutationResult(error, store.getState(), event);
@@ -1751,9 +1769,10 @@ function findDuplicateEvidenceForParams(task, params) {
         }
     }
     const references = params.references ?? [];
-    return task.evidence.find((evidence) => (passed !== true ||
-        (evidence.semanticAssessment?.contractVersion === 2 &&
-            evidence.semanticAssessment.inputHash === inputHash)) &&
+    return task.evidence.find((evidence) => (passed !== false || !isEvidenceSuperseded(task, evidence.id)) &&
+        (passed !== true ||
+            (evidence.semanticAssessment?.contractVersion === 2 &&
+                evidence.semanticAssessment.inputHash === inputHash)) &&
         evidence.type === params.type &&
         (evidence.role ?? "acceptance") === (params.role ?? "acceptance") &&
         evidence.level === params.level &&
@@ -1777,13 +1796,6 @@ function criteriaAlreadyLinked(state, params, evidence) {
         .find((step) => step.id === stepId)
         ?.evidenceIds.includes(evidence.id));
     return criteriaLinked && stepsLinked;
-}
-function normalizedReferences(references) {
-    return [
-        ...new Set(references.map((reference) => reference.trim()).filter(Boolean)),
-    ]
-        .sort()
-        .join("\n");
 }
 function filterStateByStatus(state, status) {
     const tasks = Object.fromEntries(Object.entries(state.tasks).filter(([, task]) => task.status === status));

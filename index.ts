@@ -1,6 +1,7 @@
 import { registerTaskCommands } from "./src/commands.ts";
 import { registerCompactionPilot } from "./src/compaction-pilot.ts";
 import { createContinuationAdvisory } from "./src/continuation.ts";
+import { createEventId } from "./src/ids.ts";
 import type { TaskEvent } from "./src/model.ts";
 import type { ExtensionAPI, ExtensionContext } from "./src/pi-types.ts";
 import {
@@ -97,12 +98,15 @@ export default function (pi: ExtensionAPI) {
 
 	const replay = async (
 		ctx: ExtensionContext,
-		reason: Extract<TaskStateEventReason, "session_start" | "session_tree">,
+		reason: Extract<
+			TaskStateEventReason,
+			"session_start" | "session_switch" | "session_tree"
+		>,
 	) => {
 		continuation.reset();
 		pilot.reset();
 		const result = store.replay(ctx.sessionManager.getBranch());
-		reconcileTaskTools(pi, result.state);
+		await reconcileTaskTools(pi, result.state);
 		updateTaskUi(pi, ctx, result.state, reason);
 		if (result.malformedEvents.length > 0) {
 			ctx.ui.notify(
@@ -113,10 +117,12 @@ export default function (pi: ExtensionAPI) {
 		await semanticMonitor.refresh(ctx);
 	};
 
-	pi.on("session_start", async (_event, ctx) => {
-		watchAsync(ctx);
-		await replay(ctx, "session_start");
-	});
+	for (const reason of ["session_start", "session_switch"] as const) {
+		pi.on(reason, async (_event, ctx) => {
+			watchAsync(ctx);
+			await replay(ctx, reason);
+		});
+	}
 	pi.on("session_tree", async (_event, ctx) => replay(ctx, "session_tree"));
 	pi.on("input", () => {
 		continuation.reset();
@@ -172,7 +178,11 @@ export default function (pi: ExtensionAPI) {
 			const createdAt = new Date().toISOString();
 			const event: TaskEvent = {
 				version: 2,
-				id: `snapshot-${createdAt}`,
+				id: createEventId(
+					state.activeTaskId ?? "snapshot",
+					createdAt,
+					"task.snapshot",
+				),
 				type: "task.snapshot",
 				taskId: state.activeTaskId ?? "snapshot",
 				createdAt,

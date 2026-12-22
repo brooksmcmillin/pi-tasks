@@ -37,13 +37,15 @@ This project must align with the commercial-quality bar established by `pi-knowl
 - MCP or Markdown export can be added later, but should not replace the Pi-native core.
 - Preserve Oh My Pi compatibility when using Pi-native APIs:
   - keep package manifests readable through `pi.extensions`;
+  - replay the active branch, reconcile task tools, and restore status/widget UI on OMP `session_switch`;
+  - await asynchronous `setActiveTools()` calls while accepting synchronous legacy hosts;
   - avoid relying on `ctx.mode`; use API capability checks such as `ctx.hasUI` only when needed;
   - mirror critical `promptGuidelines` into tool `description` text because Oh My Pi consumes `description`/`parameters` for model-facing tool guidance.
 
 ## Task State Event Contract
 
 - Publish `pi-tasks:state` only after the default status/widget refresh completes.
-- Publish on `session_start`, `session_tree`, and every successful persisted task mutation; rejected mutations must not publish.
+- Publish on `session_start`, `session_switch`, `session_tree`, and every successful persisted task mutation; rejected mutations must not publish.
 - Keep payload versioned. Version 2 contains `reason`, stable `widgetId`, and a compact context limited to the active task, current atomic step, unresolved blockers, evidence gaps, and a state version.
 - Do not publish full task state or history. Serve it only after an explicit recovery request through `task_list({ include_history: true })`.
 - Emit telemetry for compact publication and explicit recovery delivery; observer failures must not prevent either task persistence or the independent telemetry event.
@@ -64,7 +66,7 @@ This project must align with the commercial-quality bar established by `pi-knowl
 - Separate bounded step proof from task acceptance. New `task_verify_step` and batch `verify_step` calls default omitted/empty `criterion_ids` to step-only proof; explicit IDs request proof of those full criteria as well. New criterion-only evidence must not infer or attach an implementation step. Preserve exact assessed targets in contract version 2; reconstruct historical version 1 implicit targeting and hashes without inference. Pending criteria and unproved steps still reject task completion, and existing IDs cannot broaden proof.
 - Resolve evidence assessment context from persisted objective, targeted step outputs, selected criterion meanings and role, never from evidence-authored contract prose. Hash the exact bounded contract with the evidence; new assessments use `contractVersion: 2`, while historical version 1 contracts and evidence-only hashes remain replayable without inference. Reject oversized selected contracts rather than clipping meaningful conditions. Retain reducer-derived assessed targets on new evidence; existing-ID step/criterion completion must match those meanings, and reassessment for new targets preserves a separate proof record.
 - Negative observations may establish a completed investigation or diagnostic claim, not implementation success. New diagnostic-role recording cannot satisfy criteria or complete a step; use a separate acceptance reporting record for a completed investigation, never convert its diagnostic evidence. Legacy replay semantics remain unchanged. Reproducibility can mean inspection of retained artifacts; never require replay of consumed paid operations. Unsupported chat/OMP responses may retain bounded claim/missing-observation diagnosis; classifier-only recovery names the claim without inventing a model explanation.
-- On `session_start` and `session_tree`, inspect semantic capability without inference after the default task UI and `pi-tasks:state` publication. Healthy sessions remain silent; an unavailable session receives one deduplicated warning plus the `pi-tasks-semantic` status.
+- On `session_start`, `session_switch`, and `session_tree`, inspect semantic capability without inference after the default task UI and `pi-tasks:state` publication. Healthy sessions remain silent; an unavailable session receives one deduplicated warning plus the `pi-tasks-semantic` status.
 - `/tasks doctor` must remain a static, model-free report. Only explicit `/tasks doctor live` may send one synthetic semantic assessment, and neither mode may read or mutate task state.
 
 ## Implementation Rules
@@ -101,6 +103,11 @@ This project must align with the commercial-quality bar established by `pi-knowl
 - Evidence schemas and reducer validation must share the 500-character summary, 1,000-character observed-output, and 300-character reference/source/command limits. Rejected command, test, and dogfood evidence retries must preserve valid submitted values and use explicit caller-replacement placeholders for missing or over-limit values.
 - Supplying `task_update.scope` requires non-empty `activity`; `scope_change` and `off_plan` also require `scope_reason`. Those reducer rejections must recover with a corrected snake_case `task_update`, not the task's unrelated next action.
 - Native semantic assessment recovery must preserve deterministic structural gates and return a targeted retry when no model boundary succeeds; rejected assessment calls must not persist events or consume IDs.
+- Event IDs must remain collision-resistant independently of `createdAt`; replay must not deduplicate legacy events by ID because historical timestamp-derived IDs may collide.
+- Snapshot events must validate the complete state shape and nested references before atomic replacement. Malformed snapshots preserve the previous valid state and become replay diagnostics.
+- Evidence deduplication may reuse unresolved identical evidence, but a failed item resolved by a later valid `supersedes` pass cannot absorb a new regression.
+- A mutation is committed when `appendEntry()` returns. Later tool activation, default UI refresh, or observer failures must not report the committed mutation as rejected or recommend repeating it.
+- Blocked and review tasks remain selected for resume guidance; only terminal completion or cancellation clears the selected task.
 
 
 ## Verification Rules

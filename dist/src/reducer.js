@@ -2,6 +2,7 @@ import { evidenceContract, evidenceSupportsTarget, } from "./evidence-contract.j
 import { validateHandoff } from "./handoff.js";
 import { createEmptyState, isAtMaximumDecompositionDepth, MAX_DECOMPOSITION_DEPTH, MAX_EVIDENCE_OBSERVED_OUTPUT_LENGTH, MAX_EVIDENCE_REFERENCE_LENGTH, MAX_EVIDENCE_SUMMARY_LENGTH, SEMANTIC_ASSESSMENT_VERSION, } from "./model.js";
 import { hashEvidenceAssessmentInput, hashPlanAssessmentInput, hashStepSemanticInput, MIN_SEMANTIC_CONFIDENCE, planDiagnosisIssues, } from "./semantic-assessment.js";
+import { snapshotStateIssue } from "./snapshot-validation.js";
 import { classifyMechanicStep, mechanicStepMessage, } from "./support-actions.js";
 const TERMINAL_STATUSES = ["done", "cancelled"];
 const SEMANTIC_ASSESSMENT_STRATEGIES = new Set([
@@ -467,7 +468,7 @@ function updateTask(state, event, replay) {
 function classifyCurrentStep(state, task, event, replay) {
     const step = getCurrentOpenStep(task);
     if (state.activeTaskId !== task.id ||
-        TERMINAL_STATUSES.includes(task.status) ||
+        task.status !== "active" ||
         !step ||
         event.stepId !== step.id) {
         throw new TaskTransitionError("Atomic classification requires the active task's current open step_id");
@@ -736,6 +737,9 @@ function cancelTask(state, event) {
     return state;
 }
 function applySnapshot(event) {
+    const issue = snapshotStateIssue(event.state);
+    if (issue)
+        throw new TaskTransitionError(`Invalid task snapshot: ${issue}`);
     for (const task of Object.values(event.state.tasks)) {
         if (task.handoff !== undefined)
             validateHandoff(task.handoff);
@@ -1353,7 +1357,8 @@ function applyStatusChange(state, task, status, timestamp) {
         }
         state.activeTaskId = task.id;
     }
-    else if (state.activeTaskId === task.id) {
+    else if (TERMINAL_STATUSES.includes(status) &&
+        state.activeTaskId === task.id) {
         delete state.activeTaskId;
     }
     task.status = status;
@@ -1436,7 +1441,7 @@ function validateEvidenceSupersession(task, evidence) {
         }
     }
 }
-function isEvidenceSuperseded(task, evidenceId) {
+export function isEvidenceSuperseded(task, evidenceId) {
     return task.evidence.some((item) => getEvidenceRole(item) === "acceptance" &&
         item.passed === true &&
         Boolean(item.supersessionReason?.trim()) &&
@@ -1644,9 +1649,10 @@ function isEvidenceSemanticDecision(value) {
     return (value === "supported" || value === "unsupported" || value === "uncertain");
 }
 function findDuplicateEvidence(task, evidence) {
-    const matches = (existing) => (!evidence.assessedContract ||
-        existing.semanticAssessment?.inputHash ===
-            evidence.semanticAssessment?.inputHash) &&
+    const matches = (existing) => (existing.passed !== false || !isEvidenceSuperseded(task, existing.id)) &&
+        (!evidence.assessedContract ||
+            existing.semanticAssessment?.inputHash ===
+                evidence.semanticAssessment?.inputHash) &&
         existing.type === evidence.type &&
         getEvidenceRole(existing) === getEvidenceRole(evidence) &&
         existing.level === evidence.level &&
@@ -1660,7 +1666,7 @@ function findDuplicateEvidence(task, evidence) {
             (evidence.supersessionReason?.trim() ?? "");
     return (task.evidence.find((existing) => existing.id === evidence.id && matches(existing)) ?? task.evidence.find(matches));
 }
-function normalizedReferences(references) {
+export function normalizedReferences(references) {
     return unique(references.map((reference) => reference.trim()).filter(Boolean))
         .sort()
         .join("\n");

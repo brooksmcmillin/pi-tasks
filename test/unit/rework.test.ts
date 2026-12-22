@@ -130,7 +130,9 @@ describe("task.reworked", () => {
 			{ ...base, type: "task.updated", status: "review" } as TaskEvent,
 		]) {
 			const before = reduceTaskState(exhausted(), event);
-			expect(before.activeTaskId).toBeUndefined();
+			expect(before.activeTaskId).toBe(
+				event.type === "task.completed" ? undefined : "T1",
+			);
 			expect(formatTaskResume(before)).toContain("task_rework");
 			const after = reduceTaskState(before, rework);
 			expect(after.activeTaskId).toBe("T1");

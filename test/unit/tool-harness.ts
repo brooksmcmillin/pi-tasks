@@ -36,6 +36,8 @@ type ReceiverBoundPi = ExtensionAPI & {
 export function createHarness(
 	options: {
 		dynamicTools?: boolean;
+		setActiveTools?: (names: string[]) => Promise<void> | void;
+		setWidget?: (lines: string[] | undefined) => void;
 		semanticRuntime?: Pick<ExtensionContext, "modelRegistry" | "model">;
 	} = {},
 ) {
@@ -67,7 +69,8 @@ export function createHarness(
 			getActiveTools: () => activeTools,
 			getAllTools: () =>
 				[...tools.values()].map((tool) => ({ name: tool.name })),
-			setActiveTools: (names: string[]) => {
+			setActiveTools: async (names: string[]) => {
+				await options.setActiveTools?.(names);
 				activeTools.splice(0, activeTools.length, ...names);
 			},
 		});
@@ -88,6 +91,7 @@ export function createHarness(
 				ui.status = text;
 			},
 			setWidget: (_key, lines) => {
+				options.setWidget?.(lines);
 				ui.widget = lines;
 			},
 		},
@@ -95,7 +99,7 @@ export function createHarness(
 	};
 	const store = createTaskRuntimeStore();
 	registerTaskTools(pi, store, new FixedIds());
-	return { tools, entries, ctx, store, ui, publications, pi };
+	return { tools, entries, ctx, store, ui, publications, pi, activeTools };
 }
 
 export async function execute(

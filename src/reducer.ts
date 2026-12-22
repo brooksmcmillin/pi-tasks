@@ -35,6 +35,7 @@ import {
 	type PlanAssessmentInput,
 	planDiagnosisIssues,
 } from "./semantic-assessment.ts";
+import { snapshotStateIssue } from "./snapshot-validation.ts";
 import {
 	classifyMechanicStep,
 	mechanicStepMessage,
@@ -717,7 +718,7 @@ function classifyCurrentStep(
 	const step = getCurrentOpenStep(task);
 	if (
 		state.activeTaskId !== task.id ||
-		TERMINAL_STATUSES.includes(task.status) ||
+		task.status !== "active" ||
 		!step ||
 		event.stepId !== step.id
 	) {
@@ -1112,6 +1113,8 @@ function cancelTask(
 function applySnapshot(
 	event: Extract<TaskEvent, { type: "task.snapshot" }>,
 ): TaskState {
+	const issue = snapshotStateIssue(event.state);
+	if (issue) throw new TaskTransitionError(`Invalid task snapshot: ${issue}`);
 	for (const task of Object.values(event.state.tasks)) {
 		if (task.handoff !== undefined) validateHandoff(task.handoff);
 	}
@@ -2057,7 +2060,10 @@ function applyStatusChange(
 				existing.status = "pending";
 		}
 		state.activeTaskId = task.id;
-	} else if (state.activeTaskId === task.id) {
+	} else if (
+		TERMINAL_STATUSES.includes(status) &&
+		state.activeTaskId === task.id
+	) {
 		delete state.activeTaskId;
 	}
 	task.status = status;
@@ -2167,7 +2173,7 @@ function validateEvidenceSupersession(
 	}
 }
 
-function isEvidenceSuperseded(task: Task, evidenceId: string): boolean {
+export function isEvidenceSuperseded(task: Task, evidenceId: string): boolean {
 	return task.evidence.some(
 		(item) =>
 			getEvidenceRole(item) === "acceptance" &&
@@ -2509,6 +2515,7 @@ function findDuplicateEvidence(
 	evidence: TaskEvidence,
 ): TaskEvidence | undefined {
 	const matches = (existing: TaskEvidence) =>
+		(existing.passed !== false || !isEvidenceSuperseded(task, existing.id)) &&
 		(!evidence.assessedContract ||
 			existing.semanticAssessment?.inputHash ===
 				evidence.semanticAssessment?.inputHash) &&
@@ -2530,7 +2537,7 @@ function findDuplicateEvidence(
 	);
 }
 
-function normalizedReferences(references: string[]): string {
+export function normalizedReferences(references: string[]): string {
 	return unique(references.map((reference) => reference.trim()).filter(Boolean))
 		.sort()
 		.join("\n");

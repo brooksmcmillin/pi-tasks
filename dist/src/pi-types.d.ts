@@ -170,7 +170,7 @@ export interface ExtensionAPI {
         emit<T = unknown>(event: string, data: T): void;
         on?(event: string, handler: (data: unknown) => void): () => void;
     };
-    on(event: "session_start" | "session_tree" | "input" | "session_shutdown", handler: (event: unknown, ctx: ExtensionContext) => Promise<void> | void): void;
+    on(event: "session_start" | "session_switch" | "session_tree" | "input" | "session_shutdown", handler: (event: unknown, ctx: ExtensionContext) => Promise<void> | void): void;
     on(event: "session_before_compact", handler: (event: {
         customInstructions?: string;
         preparation: {
@@ -204,7 +204,7 @@ export interface ExtensionAPI {
     getAllTools?(): Array<{
         name: string;
     }>;
-    setActiveTools?(names: string[]): void;
+    setActiveTools?(names: string[]): Promise<void> | void;
 }
 export interface ExtensionContext {
     cwd?: string;
