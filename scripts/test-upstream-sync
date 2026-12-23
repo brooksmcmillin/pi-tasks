@@ -26,7 +26,12 @@ git() {
 		local source=main
 		[[ $4 == upstream ]] && source=incoming
 		command git fetch "$2" "$3" . "refs/heads/$source:refs/remotes/$4/main"
+	elif [[ $1 == merge-tree && -n ${pathless:-} ]]; then
+		# Some directory-rename conflicts list no paths.
+		echo "$pathless"
+		return 1
 	else
+		[[ $* != "diff --no-renames --name-only ${counted:-}" ]] || echo >> "$HOME/incoming-diffs"
 		command git "$@"
 	fi
 }
@@ -45,6 +50,10 @@ echo fork > shared
 git commit -qam fork
 git switch -q incoming
 echo upstream > shared
+touch AGENTS.md index.ts
+mkdir src
+touch src/reducer.ts
+git add AGENTS.md index.ts src/reducer.ts
 git commit -qam upstream
 sha=$(git rev-parse HEAD)
 git switch -q main
@@ -63,7 +72,11 @@ export -f npm
 reject scripts/check-upstream-sync "$sha" 2> "$tmp/error"
 grep -F 'Expected upstream commit as MERGE_HEAD or in HEAD history.' "$tmp/error"
 [[ ! -e $HOME/checked && ! -d $HOME/.worktrees ]]
-reject scripts/prepare-upstream-sync "$sha"
+reject scripts/prepare-upstream-sync "$sha" > "$tmp/report"
+grep -A1 '^Predicted conflicts:$' "$tmp/report" | grep -qx shared
+grep -A1 '^Sensitive incoming' "$tmp/report" | grep -q 'AGENTS.md'
+grep -q bounded-step-proof "$tmp/report"
+grep -q pickup-coordination "$tmp/report"
 path=$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${sha:0:12}
 [[ $(git -C "$path" rev-parse MERGE_HEAD) == "$sha" ]]
 [[ $(git -C "$path" diff --name-only --diff-filter=U) == shared ]]
@@ -87,12 +100,23 @@ reject env drift=head scripts/check-upstream-sync "$base" 2> "$tmp/error"
 grep -F 'HEAD, merge or staged tree changed' "$tmp/error"
 git switch -q incoming
 git restore --source="$base" shared
+git rm -q AGENTS.md index.ts src/reducer.ts
 echo new > incoming-file
 git add shared incoming-file
 git commit -qm 'non-overlapping change'
 clean=$(git rev-parse HEAD)
 git switch -q main
-GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" scripts/prepare-upstream-sync "$clean"
+oid=$(git rev-parse 'main^{tree}')
+pathless=$oid counted="$base $clean" scripts/prepare-upstream-sync "$clean" > "$tmp/pathless-report"
+grep -A1 '^Predicted conflicts:$' "$tmp/pathless-report" | grep -q 'no paths listed'
+reject grep -q "$oid" "$tmp/pathless-report"
+[[ $(wc -l < "$HOME/incoming-diffs") -eq 1 ]] || { echo 'Incoming paths enumerated more than once' >&2; exit 1; }
+path=$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${clean:0:12}
+[[ $(git -C "$path" rev-parse MERGE_HEAD) == "$clean" ]]
+git worktree remove --force "$path"
+git branch -qD "sync/upstream-${clean:0:12}"
+GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" scripts/prepare-upstream-sync "$clean" > "$tmp/clean-report"
+grep -qx 'Predicted conflicts: none' "$tmp/clean-report"
 [[ ! -e .git/MERGE_HEAD && -z $(git status --porcelain) ]]
 grep -qx sentinel .git/FETCH_HEAD
 cd "$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${clean:0:12}"
