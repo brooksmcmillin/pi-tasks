@@ -26,7 +26,12 @@ git() {
 		local source=main
 		[[ $4 == upstream ]] && source=incoming
 		command git fetch "$2" "$3" . "refs/heads/$source:refs/remotes/$4/main"
+	elif [[ $1 == merge-tree && -n ${pathless:-} ]]; then
+		# Some directory-rename conflicts list no paths.
+		echo "$pathless"
+		return 1
 	else
+		[[ $* != "diff --no-renames --name-only ${counted:-}" ]] || echo >> "$HOME/incoming-diffs"
 		command git "$@"
 	fi
 }
@@ -101,6 +106,15 @@ git add shared incoming-file
 git commit -qm 'non-overlapping change'
 clean=$(git rev-parse HEAD)
 git switch -q main
+oid=$(git rev-parse 'main^{tree}')
+pathless=$oid counted="$base $clean" scripts/prepare-upstream-sync "$clean" > "$tmp/pathless-report"
+grep -A1 '^Predicted conflicts:$' "$tmp/pathless-report" | grep -q 'no paths listed'
+reject grep -q "$oid" "$tmp/pathless-report"
+[[ $(wc -l < "$HOME/incoming-diffs") -eq 1 ]] || { echo 'Incoming paths enumerated more than once' >&2; exit 1; }
+path=$HOME/.worktrees/brooksmcmillin/pi-tasks/upstream-${clean:0:12}
+[[ $(git -C "$path" rev-parse MERGE_HEAD) == "$clean" ]]
+git worktree remove --force "$path"
+git branch -qD "sync/upstream-${clean:0:12}"
 GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" scripts/prepare-upstream-sync "$clean" > "$tmp/clean-report"
 grep -qx 'Predicted conflicts: none' "$tmp/clean-report"
 [[ ! -e .git/MERGE_HEAD && -z $(git status --porcelain) ]]

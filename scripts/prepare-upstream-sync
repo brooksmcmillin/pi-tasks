@@ -38,8 +38,9 @@ echo 'Incoming changes:'
 git diff --no-renames --name-status "$base" "$upstream"
 echo 'Paths changed on both sides:'
 export LC_ALL=C
+incoming=$(git diff --no-renames --name-only "$base" "$upstream" | sort)
 comm -12 <(git diff --no-renames --name-only "$base" "$fork" | sort) \
-	<(git diff --no-renames --name-only "$base" "$upstream" | sort)
+	<(echo "$incoming")
 
 echo 'Sensitive incoming paths (review before executing):'
 git diff --no-renames --name-status "$base" "$upstream" -- \
@@ -47,7 +48,6 @@ git diff --no-renames --name-status "$base" "$upstream" -- \
 	.gitattributes 'tsconfig*.json' dist
 
 echo 'Suggested regression checks (in addition to release:check):'
-incoming=$(git diff --no-renames --name-only "$base" "$upstream")
 if grep -Eq '^(src/(reducer|store|tools|snapshot-validation)|test/unit/(tools|reducer))\.' <<<"$incoming"; then
 	echo '  test/unit/{bounded-step-proof,plan-repair,rework,store-render,tools-fork}.test.ts'
 fi
@@ -63,7 +63,8 @@ else
 	status=$?
 	[[ $status == 1 ]] || exit "$status"
 	echo 'Predicted conflicts:'
-	echo "${preview#*$'\n'}"
+	paths=$(tail -n +2 <<<"$preview")
+	echo "${paths:-  no paths listed; inspect the merge}"
 fi
 
 name=upstream-${upstream:0:12}

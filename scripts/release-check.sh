@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TMP_ROOT="${TMPDIR:-/tmp}/pi-tasks-release-check"
+TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/pi-tasks-release-check.XXXXXXXX")
+trap 'rm -rf "$TMP_ROOT"' EXIT
 NPM_CACHE="${TMP_ROOT}/npm-cache"
 PACK_DIR="${TMP_ROOT}/pack"
 CONSUMER_DIR="${TMP_ROOT}/consumer"
@@ -10,7 +11,6 @@ TRACKED_DIR="${TMP_ROOT}/tracked-checkout"
 
 cd "${ROOT_DIR}"
 
-rm -rf "${TMP_ROOT}"
 mkdir -p "${NPM_CACHE}" "${PACK_DIR}" "${CONSUMER_DIR}"
 
 echo "==> typecheck"

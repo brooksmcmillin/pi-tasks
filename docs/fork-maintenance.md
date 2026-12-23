@@ -36,7 +36,7 @@ Use the [fork contracts](fork-contracts.md) alongside `AGENTS.md`. Keep future f
 | Compact events, transcript recovery and historical handoffs | `src/state-events.ts`, `src/rejection-output.ts`, `src/handoff.ts` | `state-events.test.ts`, `rejection-output.test.ts`, `handoff.test.ts` |
 | Continuation ownership, asynchronous waits and lifecycle resets | `index.ts`, `src/continuation.ts`, `src/pickup-ownership.ts` | `continuation.test.ts`, `pickup-coordination.test.ts`, `test/extension.test.ts`; for producer changes also run the [pinned async gate](async-workflow-verification.md) |
 | Opt-in telemetry, pilot and reporting without task authority | `telemetry.ts`, `report.ts`, `src/compaction-*.ts` | `compaction-*.test.ts` |
-| Git installs load tracked compiled output; sync proposals remain non-merging | `package.json`, `dist/`, `.github/workflows/` | `scripts/release-check.sh`, `scripts/test-upstream-sync`, workflow review |
+| Git installs load tracked compiled output; sync proposals remain non-merging | `package.json`, `dist/`, `.github/workflows/` | `scripts/release-check.sh`, `scripts/test-release-isolation`, `scripts/test-upstream-sync`, workflow review |
 
 ## Validate and deliver
 

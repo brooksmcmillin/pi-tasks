@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Interleave two checks at the build boundary; stub unrelated release phases.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export TMPDIR=$tmp PI_SDK_ROOT=fixture
+for name in stale current; do
+	mkdir -p "$tmp/$name"/{scripts,dist}
+	cp "$root/scripts/release-check.sh" "$tmp/$name/scripts/"
+	touch "$tmp/$name/dist/obsolete.js"
+done
+
+npm() {
+	if [[ $1 == run && $2 == build ]]; then
+		if [[ $PWD == "$TMPDIR/stale" ]]; then
+			"$TMPDIR/current/scripts/release-check.sh"
+			mkdir -p "$5"
+		else
+			mkdir -p "$5"
+			touch "$5/obsolete.js"
+		fi
+	fi
+}
+git() {
+	if [[ $1 == diff && $2 == --no-index ]]; then command git "$@"; fi
+}
+# Reaching the import smoke means parity passed.
+node() { exit 0; }
+export -f npm git node
+if "$tmp/stale/scripts/release-check.sh" > "$tmp/log" 2>&1; then
+	echo 'Stale release passed parity using another build' >&2
+	exit 1
+fi
+grep -q 'source import smoke' "$tmp/log"
+grep -q 'dist/ differs from a clean build' "$tmp/log"
+[[ -z $(find "$tmp" -name 'pi-tasks-release-check*') ]]
+echo 'Release isolation fixture passed'
