@@ -17,4 +17,5 @@ export declare function isEvidenceSuperseded(task: Task, evidenceId: string): bo
 export declare function hasFreshCriterionEvidence(task: Task, criterion: AcceptanceCriterion): boolean;
 export declare function normalizeEvidenceQuality(quality: EvidenceQuality | undefined, evidence: Omit<TaskEvidence, "taskId" | "createdAt" | "quality">): EvidenceQuality;
 export declare function evidenceQualityEqual(left: EvidenceQuality, right: EvidenceQuality): boolean;
+export declare function matchesEvidence(task: Task, existing: TaskEvidence, evidence: Pick<TaskEvidence, "type" | "role" | "level" | "passed" | "summary" | "references" | "supersedesEvidenceIds" | "supersessionReason">): boolean;
 export declare function normalizedReferences(references: string[]): string;

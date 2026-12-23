@@ -2117,7 +2117,9 @@ function deriveProgress(task: Task): number {
 	return Math.max(floor, Math.min(99, Math.round(average * 99)));
 }
 
-function getEvidenceRole(evidence: TaskEvidence): "acceptance" | "diagnostic" {
+function getEvidenceRole(
+	evidence: Pick<TaskEvidence, "role">,
+): "acceptance" | "diagnostic" {
 	return evidence.role ?? "acceptance";
 }
 
@@ -2510,26 +2512,47 @@ function isEvidenceSemanticDecision(
 	);
 }
 
-function findDuplicateEvidence(
+// Callers separately enforce assessment provenance for live requests and replay.
+export function matchesEvidence(
 	task: Task,
-	evidence: TaskEvidence,
-): TaskEvidence | undefined {
-	const matches = (existing: TaskEvidence) =>
+	existing: TaskEvidence,
+	evidence: Pick<
+		TaskEvidence,
+		| "type"
+		| "role"
+		| "level"
+		| "passed"
+		| "summary"
+		| "references"
+		| "supersedesEvidenceIds"
+		| "supersessionReason"
+	>,
+): boolean {
+	return (
+		existing.passed === evidence.passed &&
 		(existing.passed !== false || !isEvidenceSuperseded(task, existing.id)) &&
-		(!evidence.assessedContract ||
-			existing.semanticAssessment?.inputHash ===
-				evidence.semanticAssessment?.inputHash) &&
 		existing.type === evidence.type &&
 		getEvidenceRole(existing) === getEvidenceRole(evidence) &&
 		existing.level === evidence.level &&
-		existing.passed === evidence.passed &&
 		existing.summary.trim() === evidence.summary.trim() &&
 		normalizedReferences(existing.references) ===
 			normalizedReferences(evidence.references) &&
 		normalizedReferences(existing.supersedesEvidenceIds ?? []) ===
 			normalizedReferences(evidence.supersedesEvidenceIds ?? []) &&
 		(existing.supersessionReason?.trim() ?? "") ===
-			(evidence.supersessionReason?.trim() ?? "");
+			(evidence.supersessionReason?.trim() ?? "")
+	);
+}
+
+function findDuplicateEvidence(
+	task: Task,
+	evidence: TaskEvidence,
+): TaskEvidence | undefined {
+	const matches = (existing: TaskEvidence) =>
+		(!evidence.assessedContract ||
+			existing.semanticAssessment?.inputHash ===
+				evidence.semanticAssessment?.inputHash) &&
+		matchesEvidence(task, existing, evidence);
 	return (
 		task.evidence.find(
 			(existing) => existing.id === evidence.id && matches(existing),
