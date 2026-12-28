@@ -83,6 +83,10 @@ export interface PlanSemanticDiagnosis {
 	correction: string;
 }
 
+export interface SemanticStepRecheck {
+	provenance: SemanticAssessmentProvenance;
+}
+
 export interface StepSemanticAssessment {
 	index: number;
 	inputHash: string;
@@ -95,6 +99,7 @@ export interface StepSemanticAssessment {
 	confidence: number;
 	issues: string[];
 	diagnosis?: PlanSemanticDiagnosis;
+	recheck?: SemanticStepRecheck;
 }
 
 export interface PlanSemanticAssessment {
@@ -109,6 +114,25 @@ export type EvidenceSemanticDecision =
 	| "unsupported"
 	| "uncertain";
 
+export const EVIDENCE_CONTRACT_VERSION = 1;
+
+export interface StepEvidenceContract {
+	version: typeof EVIDENCE_CONTRACT_VERSION;
+	id: string;
+	stepId: string;
+	claim: string;
+	observationRequirement: string;
+	criterionIds: string[];
+	verificationHints: string[];
+}
+
+export interface EvidenceSemanticJudgments {
+	actualObservation: SemanticBooleanJudgment;
+	sourceTraceable: SemanticBooleanJudgment;
+	claimSupported: SemanticBooleanJudgment;
+	contradictionFree: SemanticBooleanJudgment;
+}
+
 export interface EvidenceSemanticAssessment {
 	// Omission retains historical evidence-only hash validation during replay.
 	contractVersion?: 1 | 2;
@@ -118,6 +142,8 @@ export interface EvidenceSemanticAssessment {
 	decision: EvidenceSemanticDecision;
 	confidence: number;
 	issues: string[];
+	contract?: StepEvidenceContract;
+	judgments?: EvidenceSemanticJudgments;
 }
 
 export interface TaskEvidence {
@@ -198,6 +224,7 @@ export interface TaskStep {
 	evidenceRequired: boolean;
 	allowedActions: string[];
 	planQuality: PlanQuality;
+	evidenceContract?: StepEvidenceContract;
 	semanticAssessment?: StepSemanticAssessment;
 	note?: string;
 	startedAt?: string;
@@ -294,6 +321,7 @@ export interface TaskResumeContext {
 	currentStepLineage: TaskResumeStep[];
 	expectedOutput?: string;
 	evidenceRequired?: boolean;
+	evidenceContract?: StepEvidenceContract;
 	evidenceIds: string[];
 	criterionIds: string[];
 	allowedActions: string[];

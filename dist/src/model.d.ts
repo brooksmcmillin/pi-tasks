@@ -38,6 +38,9 @@ export interface PlanSemanticDiagnosis {
     missingContext: string[];
     correction: string;
 }
+export interface SemanticStepRecheck {
+    provenance: SemanticAssessmentProvenance;
+}
 export interface StepSemanticAssessment {
     index: number;
     inputHash: string;
@@ -50,6 +53,7 @@ export interface StepSemanticAssessment {
     confidence: number;
     issues: string[];
     diagnosis?: PlanSemanticDiagnosis;
+    recheck?: SemanticStepRecheck;
 }
 export interface PlanSemanticAssessment {
     descriptiveContextVersion?: 1;
@@ -57,6 +61,22 @@ export interface PlanSemanticAssessment {
     steps: StepSemanticAssessment[];
 }
 export type EvidenceSemanticDecision = "supported" | "unsupported" | "uncertain";
+export declare const EVIDENCE_CONTRACT_VERSION = 1;
+export interface StepEvidenceContract {
+    version: typeof EVIDENCE_CONTRACT_VERSION;
+    id: string;
+    stepId: string;
+    claim: string;
+    observationRequirement: string;
+    criterionIds: string[];
+    verificationHints: string[];
+}
+export interface EvidenceSemanticJudgments {
+    actualObservation: SemanticBooleanJudgment;
+    sourceTraceable: SemanticBooleanJudgment;
+    claimSupported: SemanticBooleanJudgment;
+    contradictionFree: SemanticBooleanJudgment;
+}
 export interface EvidenceSemanticAssessment {
     contractVersion?: 1 | 2;
     diagnosis?: {
@@ -68,6 +88,8 @@ export interface EvidenceSemanticAssessment {
     decision: EvidenceSemanticDecision;
     confidence: number;
     issues: string[];
+    contract?: StepEvidenceContract;
+    judgments?: EvidenceSemanticJudgments;
 }
 export interface TaskEvidence {
     /** Includes model-free failure/unknown authoring; omission preserves legacy replay. */
@@ -142,6 +164,7 @@ export interface TaskStep {
     evidenceRequired: boolean;
     allowedActions: string[];
     planQuality: PlanQuality;
+    evidenceContract?: StepEvidenceContract;
     semanticAssessment?: StepSemanticAssessment;
     note?: string;
     startedAt?: string;
@@ -224,6 +247,7 @@ export interface TaskResumeContext {
     currentStepLineage: TaskResumeStep[];
     expectedOutput?: string;
     evidenceRequired?: boolean;
+    evidenceContract?: StepEvidenceContract;
     evidenceIds: string[];
     criterionIds: string[];
     allowedActions: string[];

@@ -4,9 +4,9 @@ This document tracks real Pi dogfood evidence. Skipped items are not counted as 
 
 ## Current Status
 
-Date: 2026-10-31
+Date: 2026-12-24
 
-Result: passed through the 0.3.1 proactive semantic capability diagnostics release gate, including silent healthy startup, static and live diagnostics, native Pi and Oh My Pi model boundaries, lifecycle persistence, resume, Pi fork replay, and prior release scopes.
+Result: passed through the 0.4.0 compact semantic evidence-contract release gate, including static and live diagnostics, native Pi and Oh My Pi model boundaries, typed evidence judgments, weak-model guidance, lifecycle persistence, resume, Pi fork replay, installed-package smoke, and prior release scopes.
 
 Environment:
 
@@ -1321,3 +1321,89 @@ Contract hardening checks:
 - Focused automated regressions cover same-millisecond event IDs, `FAIL → PASS supersedes → identical FAIL`, malformed snapshot recovery, and post-append widget failure.
 - The packed `pi-tasks@0.3.3` extension loaded from the release-check clean consumer install, created active `T1` through native Pi chat assessment, and returned it through `task_list`.
 - The automated release gate passed 119 unit tests, 7 native extension tests against Pi SDK 1.10.0, both import smokes, package dry-run, clean tarball install/import, and the dependency audit.
+
+## 0.4.0 Compact Semantic Evidence Contract Dogfood (2026-12-24)
+
+Hosts and model boundaries:
+
+- Pi `1.10.0` reported `READY via Pi chat`; `/tasks doctor live` passed through `openai-codex/gpt-6.2-sol` with 920 tokens and unchanged task state.
+- Oh My Pi `19.8.14` reported `READY via OMP ephemeral`; `/tasks doctor live` passed through `openai-codex/gpt-5.6-sol` and left task state unchanged.
+- Both hosts remained silent during healthy startup outside explicit diagnostics.
+
+Evidence-contract lifecycle:
+
+- Source-extension task creation and update persisted active task `T1`; same-session resume restored `T1` at 40% with evidence slot `T1-S1-V1`.
+- Pi fork replay restored task `T1`, 40% progress, and evidence slot `T1-S1-V1`.
+- Pi and OMP both rejected structurally complete passing evidence that contained only a future expectation, then accepted the concrete observed result.
+- Omitting `step_ids` and `criterion_ids` bound evidence to current step `T1-S1` and criterion `T1-AC1`.
+- `/tasks` rendered persisted state and `/quit` exited cleanly in both hosts.
+
+Weak-model prompts:
+
+- The English Pi and Traditional Chinese OMP source prompts created one atomic read-only version step, exposed the current evidence slot, rejected future-expectation evidence, executed the declared read-only command, and accepted the concrete `0.4.0` result.
+- The release run exposed that the older fixed prompt carried a stale hard-coded version and did not require the declared command to run. Both prompts now use a provider-neutral semantic-version claim and require the actual read-only command before the passing retry.
+- `task_next` returned one recommended action after evidence recording.
+
+Adversarial and installed-package checks:
+
+- Updating `T1-S2` before `T1-S1` was rejected with `Plan step T1-S2 cannot be updated before T1-S1`.
+- Repeating an identical passing evidence payload reused `E1` and did not create `E2`.
+- `/tasks detail` rendered decision `D1`, blocker `T1-B1`, its environment source, and the exact unblock condition.
+- A clean `pi-tasks-0.4.0.tgz` install imported successfully. Its installed `dist/index.js` runtime executed the package-version command, recorded `E1`, automatically bound `T1-S1` and `T1-AC1`, and completed task `T1` with observed version `0.4.0`.
+- The automated release gate passed 164 unit tests, 7 native Pi SDK 1.10.0 extension tests, strict typecheck, Biome, build, source/dist imports, package dry-run, clean tarball install/import, and dependency audit.
+
+## 0.4.1 Replay-Safe Record IDs Dogfood (2026-12-26)
+
+Automated release gate:
+
+- `npm ci` completed from the checked-out pull request branch.
+- `npm run release:check` passed strict typecheck, Biome, 179 unit tests, 7 native extension tests against Pi SDK 1.10.0, build, source and dist imports, `npm pack --dry-run`, clean `pi-tasks-0.4.1.tgz` install/import, and the dependency audit.
+- Focused reducer, tool, state-event, and store/render regressions passed 123 tests after the host blocker normalization correction.
+
+Real-host restart and branch checks:
+
+- Pi `1.10.0` with `openai-codex/gpt-5.6-sol` recorded failed observation `E1`, restarted on the same session, recorded distinct failed observation `E2` and decision `D1`, checkpointed both records, then forked the session and allocated `E3`.
+- Oh My Pi `19.8.14` with `openai-codex/gpt-5.6-sol` used `omp_ephemeral`, recorded `E1`, restarted on the same session, allocated `E2` and `D1`, and checkpointed the restored task.
+- Interactive `/tasks doctor` reported `READY via Pi chat` and `READY via OMP ephemeral`. Explicit `/tasks doctor live` passed through each native boundary and reported unchanged task state.
+- Interactive `/tasks` rendered the restored active tasks. `/quit` exited with code 0 on both hosts.
+
+Recovery and weak-model checks:
+
+- Synthetic replay tests retained distinct legacy same-task observations as `E1`, `E1~2`, and later aliases, preserved retry deduplication, quarantined ambiguous links, blocked ordinary completion before review, and restored valid checkpoints.
+- The English Pi and Traditional Chinese OMP fixed prompts accepted ordinary read wording, exposed the current evidence contract, rejected future-expectation evidence, ran the declared package-version command, and accepted the observed `0.4.1` result.
+- The initial Traditional Chinese run exposed that OMP may serialize an unused optional blocker object with empty strings. That payload created contradictory blocked guidance. The reducer now treats an all-blank optional blocker as omitted, rejects partial blockers, and requires meaningful blockers to belong to a blocked task. The same real OMP prompt then completed without an empty blocker or contradictory guidance.
+- A clean installed-package Pi smoke loaded `node_modules/pi-tasks/dist/index.js`, created active `T1`, recorded `E1`, checkpointed, and listed the persisted task.
+
+No npm publication was performed. npm publication remains a manual maintainer action.
+
+## 0.4.2 Evidence Reference Fallback Dogfood (2026-12-27)
+
+Automated release gate:
+
+- `npm ci` completed before review verification.
+- `PI_SDK_ROOT=/Users/chun/.pi/agent/install/releases/1.10.0/node_modules/@earendil-works/pi-coding-agent npm run release:check` passed strict typecheck, Biome, 181 unit tests, 7 native Pi SDK 1.10.0 extension tests, build, source and dist imports, `npm pack --dry-run`, clean `pi-tasks-0.4.2.tgz` install/import, and dependency audit.
+
+Real Pi checks:
+
+- Pi `1.10.0` used `openai-codex/gpt-5.6-sol` through the native Pi chat boundary.
+- An ordered-step misuse was rejected with `Plan step T1-S2 cannot be updated before T1-S1`.
+- A clean single-step contract rejected future-expectation passing evidence without allocating an evidence ID. After the exact read-only command returned `0.4.2`, the same payload shape with `quality.artifactRefs: []` recorded `E1`, persisted `artifactRefs: ["package.json"]`, and bound the current step and criterion. An identical retry reused `E1` without creating `E2`.
+- Process resume retained the task and evidence. A real fork retained blocked `T2`, `E1`, decision `D2`, and blocker `T2-B1`.
+- `/tasks detail` rendered the blocker source, exact unblock condition, decision, completed step, criterion, and normalized evidence. `/tasks doctor` reported `READY via Pi chat`; `/tasks doctor live` passed through Pi chat in 4,940 ms with 925 tokens and unchanged task state. `/quit` exited cleanly.
+- The initial two-step fixture omitted explicit criterion links, so both criteria correctly attached to both steps and concrete evidence could not support the combined contract. The corrected one-step fixture used one explicit criterion and then passed; no product change was required.
+
+Real Oh My Pi checks:
+
+- Oh My Pi `19.8.14` used `openai-codex/gpt-5.6-sol` and persisted `omp_ephemeral` provenance for both task creation and accepted evidence.
+- The Traditional Chinese flow rejected future-expectation evidence, executed the package-version command, accepted concrete `0.4.2` evidence submitted with `quality.artifactRefs: []`, persisted `artifactRefs: ["package.json"]`, and reused `E1` on an identical retry.
+- A new process restored `T1` and `E1`, completed the step, recorded decision `D1`, and retained blocker `T1-B1`.
+- `/tasks detail` rendered the blocker, unblock condition, decision, criterion, and evidence. `/tasks doctor` reported `READY via OMP ephemeral`; `/tasks doctor live` passed through OMP ephemeral in 3,041 ms with unchanged task state. `/quit` exited cleanly.
+
+Installed-package smoke:
+
+- A clean consumer imported `pi-tasks` from `pi-tasks-0.4.2.tgz`.
+- Real Pi loaded `node_modules/pi-tasks/dist/index.js`, observed installed version `0.4.2`, normalized an empty artifact list, recorded `E1`, completed the step and criterion, and closed the task at 100%.
+
+Evidence root: `/tmp/pi-tasks-042`.
+
+No npm publication was performed. npm publication remains a manual maintainer action.

@@ -17,6 +17,17 @@
 - Evidence without an explicit role is acceptance evidence for backward compatibility.
 - A linked acceptance failure may stop blocking completion only through an explicit passing acceptance replacement that names the superseded evidence and gives a non-empty reason; retain both records and never infer supersession from a later pass.
 
+## Differences from upstream 0.4 evidence rules
+
+These override the corresponding upstream rules in `AGENTS.md`:
+
+- A `task_evidence` call that omits both step and criterion IDs targets the current step only. Never add that step's criteria implicitly, and never infer a step from criterion-only evidence. Batch `record` entries keep omitted links unbound, because an earlier entry may advance the step.
+- The persisted multi-target `EvidenceContract` is the assessed and hashed contract. Upstream's per-step `StepEvidenceContract` is guidance shown by focus, next and resume; an assessment containing one is accepted only to replay upstream histories.
+- Upstream's four typed judgments replace the single model-authored decision. Judge them against every selected target and the evidence role; an observed failure that is itself the claimed finding is not a contradiction. Chat and OMP may still return a bounded diagnosis, and rejection text still names the unsupported claim.
+- Isolated plan rechecks keep the full parent, reason and clarification context, and hash it with the recheck's own prompt version. Request the optional classifier explanation only for steps still rejected on substance after rechecks. A favorable but low-confidence step needs no diagnosis.
+- A complete blocker may be recorded without `blocked` status; any unresolved blocker already blocks execution. Ignore all-blank blockers and reject partial ones on authoring, but keep replaying histories that recorded a partial blocker.
+- Alias colliding evidence IDs only for legacy records. Contract-bound and post-rework evidence with a reused ID is still rejected. Collision rules apply to `supersedesEvidenceIds`, including batches.
+
 ## Advisory Yield Contract
 
 - At `agent_before_settle`, offer at most one atomic continuation per input after a successful task execution call, using fresh state and the existing resume contract for the same active task with an open step and no unresolved blocker. Return a custom message entry with `continue: true`; never queue a `sendMessage` follow-up from `turn_end`.

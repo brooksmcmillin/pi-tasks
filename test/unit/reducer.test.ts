@@ -194,6 +194,96 @@ describe("task reducer", () => {
 		);
 	});
 
+	it("keeps legacy low-confidence issue wording readable during replay", () => {
+		const base = created();
+		if (base.type !== "task.created" || !base.planSteps) {
+			throw new Error("Expected a task creation event");
+		}
+		const input = {
+			title: base.title,
+			objective: base.objective,
+			acceptanceCriteria: base.acceptanceCriteria,
+			steps: base.planSteps,
+		};
+		const semanticAssessment = planAssessment(input);
+		const first = semanticAssessment.steps[0];
+		if (!first) throw new Error("Expected one semantic assessment");
+		first.decision = "rejected";
+		first.specific = { value: true, confidence: 0.95 };
+		first.actionCount = { value: "one", confidence: 0.95 };
+		first.outputCount = { value: "one", confidence: 0.95 };
+		first.verificationCount = { value: "one", confidence: 0.55 };
+		first.hiddenSubtasks = { value: false, confidence: 0.95 };
+		first.confidence = 0.55;
+		first.issues = ["semantic assessment confidence 0.55 is below 0.70"];
+
+		expect(() =>
+			apply([
+				{
+					...base,
+					version: 2,
+					semanticAssessment,
+				},
+			]),
+		).toThrow("failed semantic assessment");
+	});
+
+	it("rejects recheck metadata whose input hash does not match the isolated step", () => {
+		const base = created();
+		if (base.type !== "task.created" || !base.planSteps) {
+			throw new Error("Expected a task creation event");
+		}
+		const input = {
+			title: base.title,
+			objective: base.objective,
+			acceptanceCriteria: base.acceptanceCriteria,
+			steps: base.planSteps,
+		};
+		const semanticAssessment = planAssessment(input);
+		const first = semanticAssessment.steps[0];
+		if (!first) throw new Error("Expected one semantic assessment");
+		first.recheck = {
+			provenance: {
+				...semanticAssessment.provenance,
+				inputHash: "0".repeat(64),
+			},
+		};
+
+		expect(() =>
+			apply([
+				{
+					...base,
+					version: 2,
+					semanticAssessment,
+				},
+			]),
+		).toThrow("recheck input hash does not match its step");
+	});
+
+	it("replays a version 2 semantic assessment without recheck metadata", () => {
+		const base = created();
+		if (base.type !== "task.created" || !base.planSteps) {
+			throw new Error("Expected a task creation event");
+		}
+		const input = {
+			title: base.title,
+			objective: base.objective,
+			acceptanceCriteria: base.acceptanceCriteria,
+			steps: base.planSteps,
+		};
+		const semanticAssessment = planAssessment(input);
+		expect(semanticAssessment.steps[0]?.recheck).toBeUndefined();
+
+		const state = apply([
+			{
+				...base,
+				version: 2,
+				semanticAssessment,
+			},
+		]);
+		expect(state.tasks.T1.planSteps[0]?.decompositionStatus).toBe("atomic");
+	});
+
 	it("rejects a semantic assessment copied to changed plan input", () => {
 		const base = created();
 		if (base.type !== "task.created" || !base.planSteps) {
@@ -398,6 +488,52 @@ describe("task reducer", () => {
 		);
 	});
 
+	it("ignores an all-blank optional blocker object", () => {
+		const state = apply([
+			created(),
+			updated({
+				status: "active",
+				blocker: {
+					reason: "",
+					blockedBy: "environment",
+					neededToUnblock: "",
+				},
+			}),
+		]);
+		expect(state.tasks.T1.status).toBe("active");
+		expect(state.tasks.T1.blockers).toEqual([]);
+	});
+
+	it("rejects a partially blank blocker object", () => {
+		expect(() =>
+			apply([
+				created(),
+				updated({
+					blocker: {
+						reason: "Dependency is unavailable",
+						blockedBy: "dependency",
+						neededToUnblock: "",
+					},
+				}),
+			]),
+		).toThrow("Blocker neededToUnblock is required");
+	});
+
+	it("records a complete blocker without requiring blocked status", () => {
+		const state = apply([
+			created(),
+			updated({
+				status: "active",
+				blocker: {
+					reason: "Dependency is unavailable",
+					blockedBy: "dependency",
+					neededToUnblock: "Dependency recovers",
+				},
+			}),
+		]);
+		expect(state.tasks.T1.blockers).toHaveLength(1);
+	});
+
 	it("adds evidence and satisfies criteria with passing evidence", () => {
 		const state = apply([created(), evidence()]);
 		expect(state.tasks.T1.evidence).toHaveLength(1);
@@ -578,6 +714,61 @@ describe("task reducer", () => {
 			decision: "supported",
 			confidence: 0.95,
 		});
+	});
+
+	it("validates the structured evidence contract and derived judgments", () => {
+		const base = created();
+		const planned = apply([base]);
+		const contract = planned.tasks.T1.planSteps[0]?.evidenceContract;
+		if (!contract) throw new Error("Expected a generated evidence contract");
+		const evidenceEvent = evidence({
+			stepIds: ["T1-S1"],
+			criterionIds: ["T1-AC1", "T1-AC2"],
+		});
+		if (
+			evidenceEvent.type !== "task.evidence_added" ||
+			!evidenceEvent.evidence.quality
+		) {
+			throw new Error("Expected an evidence event with quality");
+		}
+		const input = {
+			type: evidenceEvent.evidence.type,
+			level: evidenceEvent.evidence.level,
+			summary: evidenceEvent.evidence.summary,
+			references: evidenceEvent.evidence.references,
+			stepContract: contract,
+			quality: evidenceEvent.evidence.quality,
+		};
+		const semanticAssessment = evidenceAssessment(input);
+		const state = apply([
+			base,
+			{
+				...evidenceEvent,
+				version: 2,
+				semanticAssessment,
+			},
+		]);
+		expect(state.tasks.T1.evidence[0]?.semanticAssessment).toMatchObject({
+			decision: "supported",
+			contract: { id: "T1-S1-V1", stepId: "T1-S1" },
+			judgments: {
+				actualObservation: { value: true, confidence: 0.95 },
+			},
+		});
+
+		const tampered = structuredClone(semanticAssessment);
+		if (!tampered.judgments) throw new Error("Expected typed judgments");
+		tampered.judgments.claimSupported = { value: false, confidence: 0.95 };
+		expect(() =>
+			apply([
+				base,
+				{
+					...evidenceEvent,
+					version: 2,
+					semanticAssessment: tampered,
+				},
+			]),
+		).toThrow("inconsistent with its judgments");
 	});
 
 	it("rejects passing evidence when persisted semantics do not support it", () => {

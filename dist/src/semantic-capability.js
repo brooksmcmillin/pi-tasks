@@ -148,7 +148,7 @@ async function runSemanticLiveProbe(ctx) {
                     allowedActions: ["inspect only the supplied synthetic probe text"],
                 },
             ],
-        }, ctx.signal);
+        }, ctx.signal, { recheckLowConfidence: false });
         const provenance = result.assessment.provenance;
         return {
             status: "passed",

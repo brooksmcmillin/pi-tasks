@@ -17,12 +17,7 @@ import { registerTaskTools } from "../../src/tools.ts";
 import { assertSchema } from "./assert-schema.ts";
 import { fakeSemanticRuntime, fakeUsage } from "./semantic-fixture.ts";
 
-import {
-	createHarness,
-	execute,
-	FixedIds,
-	requireTool,
-} from "./tool-harness.ts";
+import { createHarness, execute, requireTool } from "./tool-harness.ts";
 
 describe("fork task tool contracts", () => {
 	it("compacts registered planning rejection while retaining the exact call and leaving state untouched", async () => {
@@ -1483,7 +1478,7 @@ describe("fork task tool contracts", () => {
 		expect(store.getState()).toEqual(beforeRejection);
 		expect(entries).toHaveLength(count + 1);
 		expect(publications).toEqual(priorPublications);
-		registerTaskTools(pi, restored, new FixedIds());
+		registerTaskTools(pi, restored);
 		const fresh = await execute(
 			requireTool(tools, "task_verify_step"),
 			{

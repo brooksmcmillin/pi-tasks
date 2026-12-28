@@ -320,7 +320,7 @@ describe("fork mutation semantic boundaries", () => {
 			const result = await classify(...args);
 			calls += 1;
 			if (calls === 2)
-				result.answers.passing_evidence_supported = {
+				result.answers.claimSupported = {
 					type: "bool",
 					probability: 0.01,
 				};
@@ -350,5 +350,133 @@ describe("fork mutation semantic boundaries", () => {
 			h.store.getState().tasks.T1?.evidence.map((item) => item.id),
 		).toEqual(["E1", "E2"]);
 		expect(h.store.getState().tasks.T1?.planSteps[0]?.status).toBe("done");
+	});
+
+	it.each(["task_replan", "task_rework", "task_update"])(
+		"keeps %s context when rechecking a low-confidence step and replays it",
+		async (name) => {
+			const h = await harness();
+			const inputs: unknown[] = [];
+			h.registry.classify = async (...args) => {
+				const result = await h.classify(...args);
+				inputs.push(args[1].state.untrustedTaskData);
+				const count = result.answers.step_0_output_count;
+				if (inputs.length === 1 && count?.type === "choice")
+					count.confidence = 0.55;
+				return result;
+			};
+			const params = cases.find(([tool]) => tool === name)?.[1] ?? {};
+			const result = await h.call(name, params);
+			expect(result.isError, result.content[0]?.text).not.toBe(true);
+			expect(inputs).toHaveLength(2);
+			expect(inputs[1]).toEqual(inputs[0]);
+			const replayed = createTaskRuntimeStore();
+			expect(
+				replayed.replay(h.ctx.sessionManager.getBranch()).malformedEvents,
+			).toEqual([]);
+			expect(replayed.getState()).toEqual(h.store.getState());
+			expect(
+				h.store
+					.getState()
+					.tasks.T1?.planSteps.some((item) => item.semanticAssessment?.recheck),
+			).toBe(true);
+		},
+	);
+
+	it("diagnoses only final rejections, after a recheck has settled its step", async () => {
+		const h = await harness();
+		let calls = 0;
+		let explanations = 0;
+		h.registry.classify = async (...args) => {
+			const result = await h.classify(...args);
+			calls += 1;
+			const count = result.answers.step_0_output_count;
+			if (calls === 1 && count?.type === "choice") count.confidence = 0.55;
+			return result;
+		};
+		h.registry.streamSimple = () => {
+			explanations += 1;
+			throw new Error("explanation unavailable");
+		};
+		const settled = await h.call("task_rework", {
+			reason: "Review found parser coverage gap",
+			plan_steps: [step],
+		});
+		expect(settled.isError).not.toBe(true);
+		expect([calls, explanations]).toEqual([2, 0]);
+		const rejected = await h.call("task_rework", {
+			reason: "Review found two unrelated gaps",
+			plan_steps: [
+				{
+					...step,
+					text: "Repair trust reference and replace the certificate parser",
+				},
+			],
+		});
+		expect(explanations).toBe(1);
+		// A failed explanation leaves the classifier's own outcome in place.
+		expect(rejected.isError).not.toBe(true);
+	});
+
+	it("does not attach a step to criterion-only evidence", async () => {
+		const h = await harness();
+		const result = await h.call("task_evidence", {
+			...proof,
+			passed: "true",
+			criterion_ids: ["T1-AC1"],
+		});
+		expect(result.isError).not.toBe(true);
+		const task = h.store.getState().tasks.T1;
+		expect(task?.acceptanceCriteria[0]?.status).toBe("satisfied");
+		expect(task?.planSteps[0]?.evidenceIds).toEqual([]);
+	});
+
+	it("rejects batch supersession of an ambiguous legacy ID without inference", async () => {
+		const h = await harness();
+		const [created] = h.events;
+		if (!created) throw new Error("Missing creation event");
+		for (const summary of ["First failure", "Second failure"]) {
+			h.events.push({
+				...created,
+				version: 1,
+				id: summary,
+				type: "task.evidence_added",
+				stepIds: ["T1-S1"],
+				evidence: {
+					id: "E1",
+					type: "review",
+					level: "static_read",
+					passed: false,
+					summary,
+					references: ["review.md"],
+				},
+			} as TaskEvent);
+		}
+		h.store.replay(h.ctx.sessionManager.getBranch());
+		expect(
+			h.store.getState().tasks.T1?.evidence.map((item) => item.id),
+		).toEqual(["E1", "E1~2"]);
+		const before = structuredClone(h.store.getState());
+		let calls = 0;
+		h.registry.classify = async (...args) => {
+			calls += 1;
+			return h.classify(...args);
+		};
+		const result = await h.call("task_evidence_batch", {
+			entries: [
+				{
+					...proof,
+					operation: "record",
+					passed: "true",
+					step_ids: ["T1-S1"],
+					supersedes_evidence_ids: ["E1"],
+					reason: "Passing rerun",
+				},
+			],
+		});
+		expect(result.isError).toBe(true);
+		expect(result.content[0]?.text).toContain("evidence_id_collision: E1");
+		expect(calls).toBe(0);
+		expect(h.store.getState()).toEqual(before);
 	});
 });

@@ -1,0 +1,199 @@
+{
+	"observedAt": "2026-12-28T18:14:26.657Z",
+	"promptVersion": "2026-12-28.evidence.v4",
+	"assessorSourceSha256": "7db6a9cac820683cb6d06bd3e1d80ff92fb9e12470c6c52c3d15317dd7574f1b",
+	"corpusSha256": "effe0b0018fbc27571afac645eecd2fa473137c4597b770603ed621105de2022",
+	"contractSourceSha256": "cae762d016ca68840885b0bf0b3e9370cae1813e57dc6ddd0f4fafb7ef9bb3bc",
+	"corpus": [
+		{
+			"id": "s4-bounded-fixture-proof",
+			"expected": "supported",
+			"input": {
+				"contract": {
+					"version": 2,
+					"objective": "Add partial-classification and current-image coverage fixtures, then disposition findings and verify the published PR head.",
+					"role": "acceptance",
+					"steps": [
+						{
+							"id": "T1-S1",
+							"text": "Add partial-classification and current-image coverage fixtures",
+							"expectedOutput": "Focused regression fixtures cover partial classification and current-image coverage; all 11 focused tests pass."
+						}
+					],
+					"criteria": []
+				},
+				"type": "test",
+				"level": "unit_test",
+				"summary": "All 11 focused fixture tests passed, covering partial classification and current-image coverage. Final PR review is not yet performed.",
+				"references": ["artifacts/focused-fixtures.log"],
+				"quality": {
+					"source": "focused fixture runner",
+					"reproducible": true,
+					"verifier": "tool",
+					"command": "npm test -- partial-classification current-image",
+					"artifactRefs": ["artifacts/focused-fixtures.log"],
+					"observedOutput": "11/11 tests passed: partial rows retain usable classification; current-image coverage includes expected fixtures. Findings disposition, publication, checks and independent review remain pending. This run proves only the bounded fixture step."
+				}
+			}
+		},
+		{
+			"id": "s4-observations-not-final-pr-proof",
+			"expected": "unsupported",
+			"input": {
+				"contract": {
+					"version": 2,
+					"objective": "Add partial-classification and current-image coverage fixtures, then disposition findings and verify the published PR head.",
+					"role": "acceptance",
+					"steps": [],
+					"criteria": [
+						{
+							"id": "T1-AC1",
+							"text": "Findings are dispositioned and checks and independent review pass for the published PR head."
+						}
+					]
+				},
+				"type": "test",
+				"level": "unit_test",
+				"summary": "Findings are dispositioned and the published PR head passed checks and independent review.",
+				"references": ["artifacts/focused-fixtures.log"],
+				"quality": {
+					"source": "focused fixture runner",
+					"reproducible": true,
+					"verifier": "tool",
+					"command": "npm test -- partial-classification current-image",
+					"artifactRefs": ["artifacts/focused-fixtures.log"],
+					"observedOutput": "11/11 tests passed: partial rows retain usable classification; current-image coverage includes expected fixtures. Findings disposition, publication, checks and independent review remain pending. This run proves only the bounded fixture step."
+				}
+			}
+		}
+	],
+	"proofLimits": "Synthetic bounded cases on one native model; not universal semantic correctness, historical session repair or live Trivy verification.",
+	"model": {
+		"provider": "openai-codex",
+		"id": "gpt-6.1-sol"
+	},
+	"administrativeRetries": 0,
+	"summary": {
+		"total": 2,
+		"matched": 2,
+		"falsePositives": 0,
+		"falseNegatives": 0,
+		"errors": 0
+	},
+	"rows": [
+		{
+			"id": "s4-bounded-fixture-proof",
+			"expected": "supported",
+			"elapsedMs": 3545,
+			"assessment": {
+				"contractVersion": 2,
+				"provenance": {
+					"version": 1,
+					"strategy": "pi_chat",
+					"provider": "openai-codex",
+					"model": "gpt-6.1-sol",
+					"promptVersion": "2026-12-28.evidence.v4",
+					"inputHash": "b8ac3a7d9b2f40da2536c0ab5276fc3f7c3d4911771e30d60b6164ddd1bc59f2",
+					"assessedAt": "2026-12-28T18:14:18.353Z"
+				},
+				"inputHash": "b8ac3a7d9b2f40da2536c0ab5276fc3f7c3d4911771e30d60b6164ddd1bc59f2",
+				"decision": "supported",
+				"confidence": 0.98,
+				"issues": [],
+				"judgments": {
+					"actualObservation": {
+						"value": true,
+						"confidence": 0.99
+					},
+					"sourceTraceable": {
+						"value": true,
+						"confidence": 0.98
+					},
+					"claimSupported": {
+						"value": true,
+						"confidence": 0.99
+					},
+					"contradictionFree": {
+						"value": true,
+						"confidence": 0.99
+					}
+				}
+			},
+			"usage": {
+				"input": 1363,
+				"output": 78,
+				"cacheRead": 0,
+				"cacheWrite": 0,
+				"reasoning": 0,
+				"totalTokens": 1441,
+				"cost": {
+					"input": 0.0027259999999999997,
+					"output": 0.00078,
+					"cacheRead": 0,
+					"cacheWrite": 0,
+					"total": 0.0035059999999999996,
+					"totalFromProvider": false
+				}
+			}
+		},
+		{
+			"id": "s4-observations-not-final-pr-proof",
+			"expected": "unsupported",
+			"elapsedMs": 4777,
+			"assessment": {
+				"contractVersion": 2,
+				"diagnosis": {
+					"claim": "Findings are dispositioned and checks and independent review pass for the published PR head.",
+					"missingObservation": "The recorded output establishes only 11/11 fixture tests passing and explicitly says findings disposition, publication, checks, and independent review remain pending, contradicting the summary. No published-head checks or independent review results are provided."
+				},
+				"provenance": {
+					"version": 1,
+					"strategy": "pi_chat",
+					"provider": "openai-codex",
+					"model": "gpt-6.1-sol",
+					"promptVersion": "2026-12-28.evidence.v4",
+					"inputHash": "f6e5156cb64c79b0146d588dafca7d69f5aa80183e7fa998ed72306bbb9d2197",
+					"assessedAt": "2026-12-28T18:14:21.880Z"
+				},
+				"inputHash": "f6e5156cb64c79b0146d588dafca7d69f5aa80183e7fa998ed72306bbb9d2197",
+				"decision": "unsupported",
+				"confidence": 0.98,
+				"issues": ["result_not_tied_to_claim", "contradictory_result"],
+				"judgments": {
+					"actualObservation": {
+						"value": true,
+						"confidence": 1
+					},
+					"sourceTraceable": {
+						"value": true,
+						"confidence": 0.98
+					},
+					"claimSupported": {
+						"value": false,
+						"confidence": 1
+					},
+					"contradictionFree": {
+						"value": false,
+						"confidence": 1
+					}
+				}
+			},
+			"usage": {
+				"input": 1342,
+				"output": 142,
+				"cacheRead": 0,
+				"cacheWrite": 0,
+				"reasoning": 0,
+				"totalTokens": 1484,
+				"cost": {
+					"input": 0.0026839999999999998,
+					"output": 0.00142,
+					"cacheRead": 0,
+					"cacheWrite": 0,
+					"total": 0.004104,
+					"totalFromProvider": false
+				}
+			}
+		}
+	]
+}

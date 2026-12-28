@@ -283,10 +283,31 @@ describe("bounded atomic evidence batch", () => {
 		expect(h.store.getState()).toEqual(before);
 	});
 
+	it("reuses references when artifactRefs is empty", async () => {
+		const h = await harness();
+		const reused = entry();
+		reused.quality.artifactRefs = [];
+		const verified = verification();
+		verified.quality.artifactRefs = [];
+		const result = await h.call("task_evidence_batch", {
+			task_id: "T1",
+			entries: [reused, verified],
+		});
+		expect(result.isError).not.toBe(true);
+		expect(
+			h.store
+				.getState()
+				.tasks.T1?.evidence.map((item) => [item.id, item.quality.artifactRefs]),
+		).toEqual([
+			["E1", ["npm test -- parser"]],
+			["E2", ["npm test -- parser"]],
+		]);
+	});
+
 	it("returns artifact recovery without rerunning a successful check", async () => {
 		const h = await harness();
 		const invalid = entry();
-		invalid.quality.artifactRefs = [];
+		invalid.quality.artifactRefs = ["x".repeat(301)];
 		const result = await h.call("task_evidence_batch", {
 			task_id: "T1",
 			entries: [invalid],
@@ -300,7 +321,7 @@ describe("bounded atomic evidence batch", () => {
 			};
 		};
 		expect(recovery.retry_example.entries[0]?.quality.artifactRefs).toEqual([
-			"npm test -- parser",
+			"<short-artifact-reference>",
 		]);
 		expect(h.store.getState().tasks.T1?.evidence).toEqual([]);
 	});
@@ -320,7 +341,7 @@ describe("bounded atomic evidence batch", () => {
 			},
 		};
 		const checked = verification();
-		checked.quality.artifactRefs = [];
+		checked.quality.observedOutput = "";
 		const rejected = await h.call("task_evidence_batch", {
 			task_id: "T1",
 			entries: [reviewed, checked],
@@ -482,7 +503,7 @@ describe("bounded atomic evidence batch", () => {
 		if (!batch) throw new Error("Batch tool missing");
 		expect(JSON.stringify(batch.parameters)).toContain('"maxItems":16');
 		expect(JSON.stringify(batch.parameters)).toContain(
-			"Required nonempty field for every evidence type",
+			"Pass [] to reuse nonblank top-level references",
 		);
 		expect(h.tools.get("task_plan")?.description).toContain(
 			"bounded implementation cycle",

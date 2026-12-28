@@ -20,6 +20,34 @@
 - `pi-tasks:state` now publishes a version-2 compact delta/resume contract instead of a full task snapshot. The contract contains the active task, current atomic step, unresolved blockers, evidence gaps, and state version.
 - Weak-model resume guidance now recommends the compound verification tool for the successful current-step path while retaining `task_evidence` and `task_update` for failure, backfill, skip, blocker, and scope workflows.
 
+## [0.4.2] - 2026-12-27
+
+### Fixed
+- Reused nonblank top-level evidence references when `quality.artifactRefs` is empty, keeping deduplication, semantic assessment, persistence, and replay aligned without requiring duplicate inputs.
+- Clarified that reproducible user acceptance cites a recorded reply and verification action instead of asking the user to repeat approval.
+
+## [0.4.1] - 2026-12-26
+
+### Fixed
+- Continued evidence and decision IDs from committed records on the selected branch after restart, resume, and branch navigation instead of resetting process-local counters.
+- Recovered distinct legacy observations that reused an evidence ID under deterministic aliases without rewriting session events or weakening snapshot validation.
+- Quarantined ambiguous legacy evidence links, required explicit review before ordinary completion, and preserved failed-evidence lineage until a fresh explicit rerun supersedes it.
+- Deduplicated replay diagnostics already retained by a later checkpoint.
+- Ignored host-serialized all-blank optional blocker objects and rejected partially populated blockers, preventing empty blockers from producing contradictory resume guidance.
+
+## [0.4.0] - 2026-12-24
+
+### Added
+- Added deterministic per-step evidence contracts that reduce verification context to a stable claim, required observation, linked criteria, and verification hints.
+- Added typed passing-evidence judgments for actual observation, source traceability, claim support, and contradiction absence. Pi classifier assessments recheck only low-confidence axes once on the same model boundary; unsupported evidence is never retried.
+- Added a one-time isolated re-assessment for plan steps rejected only by classifier confidence below 0.70, including all five judgment values and confidences in semantic rejection diagnostics and optional persisted recheck provenance.
+
+### Changed
+- Bound omitted `task_evidence` step and criterion links to the current compact evidence contract while preserving explicit multi-link evidence.
+- Derived evidence decisions deterministically from validated typed judgments instead of accepting a model-authored final decision.
+- Removed the duplicate rejection reason from Recovery text while keeping the structured error reason in details.
+- Preserved replay compatibility for older version 1/2 semantic assessments without evidence contracts, typed judgments, or recheck metadata and for legacy low-confidence issue wording.
+
 ## [0.3.3] - 2026-12-20
 
 ### Fixed
