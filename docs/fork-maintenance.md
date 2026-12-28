@@ -25,6 +25,13 @@ scripts/prepare-upstream-sync "$sha"
 
 The helper checks fetch URLs and both main tips, reports incoming and overlapping paths, then starts a non-committing merge in `~/.worktrees/brooksmcmillin/pi-tasks/upstream-<12-hex>` on `sync/upstream-<12-hex>`. It never commits, pushes or changes settings. Conflicts return nonzero: continue **in the printed worktree**, not by rerunning. Review `git status`, `git rerere diff`, `git diff` and `git diff --cached` including automatic resolutions. Review workflow permissions, instructions, package scripts, lockfile and dependency changes before running imported code. Before creating the worktree, the helper uses `git merge-tree --write-tree` (Git 2.38+) to predict conflicts and lists sensitive paths and suggested regression checks. These hints are not exhaustive: a clean preview cannot identify semantic conflicts.
 
+## Before resolving conflicts
+
+1. Get a baseline. Run the unit and native tests on the unmodified fork base, for example in a `git archive` copy with its own `npm ci`. Failures there are not caused by the merge.
+2. List each rule the two sides define differently, not just conflicting hunks: defaults, required fields, status transitions, ID and hash formats, and upstream `AGENTS.md` rules that merge cleanly but contradict the fork.
+3. Choose one behavior per rule before editing, and find the tests on both sides that enforce it. The [fork contracts](fork-contracts.md) win unless you deliberately change them. Record each choice there, including [where the fork differs from upstream](fork-contracts.md#differences-from-upstream-04-evidence-rules).
+4. For anything persisted, decide how existing histories from both sides replay. Stricter authoring rules must not drop old events.
+
 ## What to preserve
 
 Use the [fork contracts](fork-contracts.md) alongside `AGENTS.md`. Keep future fork notes in [FORK_CHANGELOG.md](../FORK_CHANGELOG.md). Prefer sibling tests for independent regressions; adapt existing upstream assertions in place when their behavior changes. Keep runtime changes close to their owner rather than copying upstream modules.
@@ -51,6 +58,16 @@ PI_SDK_ROOT=/path/to/node_modules/@earendil-works/pi-coding-agent scripts/check-
 ```
 
 The check requires the pinned merge or its history, reports the staged tree against upstream, and runs `npm run release:check` (including unit/native tests, compiled parity, package installation and audit). Formatting can write files; review changes and repeat. `scripts/test-upstream-sync` separately exercises the workflow offline with a stub release command. Neither replaces [real Pi dogfood](RELEASE_PROCESS.md).
+
+After rebuilding `dist/`, replay local Pi sessions through the fork's current build and the merged one:
+
+```sh
+node --experimental-strip-types scripts/compare-replay.ts --base origin/main
+```
+
+It reads `~/.pi/agent/sessions` (or `--sessions <dir>`) without writing to it and covers every branch in each session. Exit 1 means task state differs, 2 means the comparison failed or found no sessions. Explain every difference before merging; `--details` shows the values before and after. It is not part of CI because it needs real history. Session paths and details can be private, so publish only the totals.
+
+If `EVIDENCE_PROMPT_VERSION`, `SEMANTIC_PROMPT_VERSION`, or the prompts and judgments they cover change, rerun the live [evidence](semantic-evidence-calibration.md) or [planning](semantic-planning-calibration.md) benchmark and record the result. These make paid model calls. Unit tests use controlled judgments and cannot show that a changed prompt is accurate. Report untested transports as untested.
 
 The release gate compares `dist/` with a clean temporary build, so obsolete tracked outputs fail even if an in-place rebuild leaves them untouched. Review and remove only confirmed obsolete files.
 
