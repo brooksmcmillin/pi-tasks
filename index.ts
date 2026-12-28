@@ -8,6 +8,7 @@ import {
 	PICKUP_OWNERSHIP_EVENT,
 	pickupOwnsRecovery,
 } from "./src/pickup-ownership.ts";
+import { unresolvedEvidenceCollision } from "./src/reducer.ts";
 import { buildTaskResume } from "./src/render.ts";
 import { createSemanticCapabilityMonitor } from "./src/semantic-capability.ts";
 import {
@@ -111,6 +112,15 @@ export default function (pi: ExtensionAPI) {
 		if (result.malformedEvents.length > 0) {
 			ctx.ui.notify(
 				`pi-tasks skipped ${result.malformedEvents.length} malformed event(s)`,
+				"warning",
+			);
+		}
+		const recovered = Object.values(result.state.tasks).filter((task) =>
+			unresolvedEvidenceCollision(task),
+		);
+		if (recovered.length > 0) {
+			ctx.ui.notify(
+				`pi-tasks recovered conflicting evidence IDs in ${recovered.map((task) => task.id).join(", ")}. Review /tasks detail before completion.`,
 				"warning",
 			);
 		}

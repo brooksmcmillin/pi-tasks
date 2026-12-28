@@ -3,7 +3,7 @@ import { evidenceContract } from "./evidence-contract.js";
 import { handoffSchema, validateHandoff, } from "./handoff.js";
 import { createEventId, SequentialIdGenerator, } from "./ids.js";
 import { isAtMaximumDecompositionDepth, MAX_EVIDENCE_OBSERVED_OUTPUT_LENGTH, MAX_EVIDENCE_REFERENCE_LENGTH, MAX_EVIDENCE_SUMMARY_LENGTH, } from "./model.js";
-import { evidenceQualityEqual, matchesEvidence, normalizeEvidenceQuality, reduceTaskState, TaskTransitionError, taskMutationAssessmentInput, } from "./reducer.js";
+import { evidenceQualityEqual, matchesEvidence, normalizeEvidenceQuality, reduceTaskState, TaskTransitionError, taskMutationAssessmentInput, unresolvedEvidenceCollision, } from "./reducer.js";
 import { compactRejectionOutput } from "./rejection-output.js";
 import { COMPACT_REMEDIATION_GUIDANCE, compactRemediationSchema, normalizeReworkInput, } from "./remediation.js";
 import { buildTaskResume, formatTaskFocus, formatTaskList, formatTaskNext, formatTaskReceipt, formatTaskResume, getTaskPlanRecoveryParams, recoveryPlanStep, } from "./render.js";
@@ -578,7 +578,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
     registerGuidedTool(pi, {
         name: "task_update",
         label: "Task Update",
-        description: "Update task progress, ordered plan step, status, next action, or blocker state. Scope requires activity; cancellation requires reason. Cancel only when the objective is withdrawn, never merely to clear tracking warnings after completed delivery. To classify an already-simple current step as atomic without splitting it, supply step_id and step_granularity_check with a reason and all flags true. This preserves its ID and verification obligations; genuine compound work still requires task_decompose.",
+        description: "Update task progress, ordered plan step, status, next action, or blocker state. Omit an unused blocker object. Scope requires activity; cancellation requires reason. Cancel only when the objective is withdrawn, never merely to clear tracking warnings after completed delivery. To classify an already-simple current step as atomic without splitting it, supply step_id and step_granularity_check with a reason and all flags true. This preserves its ID and verification obligations; genuine compound work still requires task_decompose.",
         promptSnippet: "Update pi-tasks progress, current ordered step, next action, status, or blocker details",
         promptGuidelines: [
             "Use step_id with step_status=done when the current planned step is finished.",
@@ -590,7 +590,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
             "Do not skip ahead; ordered plan steps must be completed or skipped in the displayed order.",
             "Use activity with scope=within_step, scope_change, or off_plan to document meaningful work and drift; setting scope requires activity, and scope_change/off_plan also require scope_reason.",
             "Use resolve_warnings to explicitly close scope drift warnings before task_complete.",
-            "Moving to blocked requires blocker details; unblocking requires a reason.",
+            "Moving to blocked requires non-empty blocker details; omit blocker entirely for every non-blocking update. Unblocking requires a reason.",
         ],
         parameters: Type.Object({
             task_id: Type.String(),
@@ -675,33 +675,42 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
             "For expected or remediated fail-first results, use role diagnostic; diagnostic evidence remains visible and may support diagnostic steps, but cannot satisfy criteria or task completion.",
             "When a failed acceptance record is already linked, a passing acceptance replacement may explicitly supersede it with supersedes_evidence_ids and a non-empty reason; never assume an unrelated later pass supersedes an earlier failure.",
             "Smart models: record the exact observed result; do not turn failed evidence into a note or hide it from linked step/criterion lineage.",
-            "Weak models: copy task_focus IDs exactly; use passed=false for failed runs and passed=true only for observed passes.",
+            "Weak models: task_focus/task_next prebind the current evidence slot; provide only real observation fields, use passed=false for failed runs, and use passed=true only for observed passes.",
             "Passing non-note evidence must use a verification level stronger than not_verified.",
+            "Omitting both step_ids and criterion_ids targets the current step only; linked criteria stay pending unless selected explicitly. Provide explicit IDs for any other target.",
             "Attach criterion IDs when evidence proves specific acceptance criteria.",
             "Attach step_ids when evidence proves specific atomic steps, especially when multiple steps share the same criterion.",
             "When a passing rerun resolves prior linked failed evidence, set supersedes_evidence_ids to the failed evidence IDs, provide a non-empty reason, and link the rerun to the same step_ids/criterion_ids.",
-            "Always provide references plus quality.source, quality.reproducible, quality.verifier, quality.command, quality.artifactRefs, and quality.observedOutput; for non-command evidence, quality.command should name the verification action.",
+            "Always provide references plus quality.source, quality.reproducible, quality.verifier, quality.command, quality.artifactRefs, and quality.observedOutput; pass an empty artifactRefs array to reuse nonblank references, and for non-command evidence use quality.command to name the verification action.",
         ],
         parameters: taskEvidenceParametersSchema(),
         execute: async (_toolCallId, params, signal, _onUpdate, ctx) => {
-            const duplicate = findDuplicateEvidenceForParams(store.getState().tasks[params.task_id], params);
+            const evidenceParams = resolveEvidenceParams(store.getState(), params);
+            const draftEvent = evidenceEvent(evidenceParams, "semantic-preflight", ctx);
+            const checkCollision = (usage) => {
+                const state = store.getState();
+                const error = ambiguousSupersession(state.tasks[evidenceParams.task_id], evidenceParams.supersedes_evidence_ids);
+                return error && rejectedMutationResult(error, state, draftEvent, usage);
+            };
+            const conflict = checkCollision();
+            if (conflict)
+                return conflict;
+            const duplicate = findDuplicateEvidenceForParams(store.getState().tasks[evidenceParams.task_id], evidenceParams);
             if (duplicate &&
-                criteriaAlreadyLinked(store.getState(), params, duplicate)) {
-                return successResult(store, store.getState(), `Evidence already recorded as ${duplicate.id} for task ${params.task_id}`, undefined, params.task_id);
+                criteriaAlreadyLinked(store.getState(), evidenceParams, duplicate)) {
+                return successResult(store, store.getState(), `Evidence already recorded as ${duplicate.id} for task ${evidenceParams.task_id}`, undefined, evidenceParams.task_id);
             }
-            const parsedPassed = parsePassed(params.passed);
-            const draftEvent = evidenceEvent(params, "semantic-preflight", ctx);
-            if (parsedPassed !== true) {
+            if (draftEvent.evidence.passed !== true) {
                 try {
                     reduceTaskState(store.getState(), draftEvent);
                 }
                 catch (error) {
                     return rejectedMutationResult(error, store.getState(), draftEvent);
                 }
-                const evidenceId = nextEvidenceId(store.getState(), idGenerator);
-                return appendAndReport(pi, store, ctx, evidenceEvent(params, evidenceId, ctx), duplicate
-                    ? `Linked existing evidence ${duplicate.id} for task ${params.task_id}`
-                    : `Recorded evidence ${evidenceId} for task ${params.task_id}`);
+                const evidenceId = duplicate?.id ?? nextEvidenceId(store.getState(), idGenerator);
+                return appendAndReport(pi, store, ctx, evidenceEvent(evidenceParams, evidenceId, ctx), duplicate
+                    ? `Linked existing evidence ${duplicate.id} for task ${evidenceParams.task_id}`
+                    : `Recorded evidence ${evidenceId} for task ${evidenceParams.task_id}`);
             }
             try {
                 reduceTaskState(store.getState(), { ...draftEvent, version: 1 });
@@ -710,33 +719,36 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
                 return rejectedMutationResult(error, store.getState(), draftEvent);
             }
             try {
-                const task = store.getState().tasks[params.task_id];
+                const task = store.getState().tasks[evidenceParams.task_id];
                 if (!task)
-                    throw new TaskTransitionError(`Task ${params.task_id} not found`);
-                const input = evidenceAssessmentInput(params, task);
+                    throw new TaskTransitionError(`Task ${evidenceParams.task_id} not found`);
+                const input = evidenceAssessmentInput(evidenceParams, task);
                 const replayVersion = store.getReplayVersion();
                 const run = await assessEvidenceSemantics(ctx, input, signal);
                 assertReplayVersion(store, replayVersion, run.usage);
-                const currentDuplicate = findDuplicateEvidenceForParams(store.getState().tasks[params.task_id], params);
+                const currentConflict = checkCollision(run.usage);
+                if (currentConflict)
+                    return currentConflict;
+                const currentDuplicate = findDuplicateEvidenceForParams(store.getState().tasks[evidenceParams.task_id], evidenceParams);
                 if (currentDuplicate &&
-                    criteriaAlreadyLinked(store.getState(), params, currentDuplicate)) {
+                    criteriaAlreadyLinked(store.getState(), evidenceParams, currentDuplicate)) {
                     return {
-                        ...textResult(`Evidence already recorded as ${currentDuplicate.id} for task ${params.task_id}\n\n${formatTaskResume(store.getState())}`, buildTaskResume(store.getState())),
+                        ...textResult(`Evidence already recorded as ${currentDuplicate.id} for task ${evidenceParams.task_id}\n\n${formatTaskResume(store.getState())}`, buildTaskResume(store.getState())),
                         ...(run.usage ? { usage: run.usage } : {}),
                     };
                 }
-                const assessedDraftEvent = evidenceEvent(params, "semantic-preflight", ctx, run.assessment);
+                const assessedDraftEvent = evidenceEvent(evidenceParams, "semantic-preflight", ctx, run.assessment);
                 try {
                     reduceTaskState(store.getState(), assessedDraftEvent);
                 }
                 catch (error) {
                     return rejectedMutationResult(error, store.getState(), assessedDraftEvent, run.usage);
                 }
-                const evidenceId = nextEvidenceId(store.getState(), idGenerator);
-                const event = evidenceEvent(params, evidenceId, ctx, run.assessment);
+                const evidenceId = currentDuplicate?.id ?? nextEvidenceId(store.getState(), idGenerator);
+                const event = evidenceEvent(evidenceParams, evidenceId, ctx, run.assessment);
                 const success = currentDuplicate
-                    ? `Linked existing evidence ${currentDuplicate.id} for task ${params.task_id}`
-                    : `Recorded evidence ${evidenceId} for task ${params.task_id}`;
+                    ? `Linked existing evidence ${currentDuplicate.id} for task ${evidenceParams.task_id}`
+                    : `Recorded evidence ${evidenceId} for task ${evidenceParams.task_id}`;
                 return appendAndReport(pi, store, ctx, event, success, undefined, run.usage);
             }
             catch (error) {
@@ -752,7 +764,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
         promptGuidelines: [
             "Use entries.operation=record for observed passing, failed or diagnostic evidence; use verify_step with passed=true and role=acceptance to advance the current step. Select criterion_ids only when the observations also establish those full criteria; otherwise leave final acceptance pending.",
             "Entries execute in order, preserving existing linkage, failure supersession and completion checks. Unrelated deliverables still need separate plan steps.",
-            "Each entry requires references and complete quality fields. All evidence types require nonempty quality.artifactRefs; exact command or verification-action references are accepted. Preserve long commands/output in artifacts rather than rerunning successful checks.",
+            "Each entry requires references and complete quality fields. An empty quality.artifactRefs array reuses nonblank references; exact command or verification-action references are accepted. Preserve long commands/output in artifacts rather than rerunning successful checks.",
             "On rejection, no entries persist. Correct the named entry and resubmit the complete batch; do not assume a partial success.",
         ],
         parameters: Type.Object({
@@ -791,7 +803,16 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
                     };
             }
             const reservedIds = new Set();
-            const entries = params.entries.map((entry) => {
+            for (const [index, entry] of params.entries.entries()) {
+                const ambiguous = ambiguousSupersession(state.tasks[params.task_id], entry.supersedes_evidence_ids);
+                if (ambiguous)
+                    return {
+                        ...textResult(`Evidence batch entry ${index + 1} rejected: ${ambiguous.message}; no entries persisted.`),
+                        isError: true,
+                    };
+            }
+            const entries = params.entries.map((rawEntry) => {
+                const entry = resolveArtifactRefs(rawEntry);
                 const duplicate = findDuplicateEvidenceForParams(state.tasks[params.task_id], { ...entry, task_id: params.task_id });
                 const evidence = {
                     contractVersion: 2,
@@ -861,8 +882,9 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
                     ? { criterion_ids: params.criterion_ids }
                     : {}),
                 step_ids: [params.step_id],
-                quality: params.quality,
+                quality: resolveArtifactRefs(params).quality,
             };
+            const { quality } = evidenceParams;
             const duplicate = findDuplicateEvidenceForParams(task, {
                 ...evidenceParams,
                 step_id: params.step_id,
@@ -876,7 +898,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
                     ?.evidenceIds.includes(duplicate.id))
                 : false;
             const requestedQuality = duplicate
-                ? normalizeEvidenceQuality(params.quality, {
+                ? normalizeEvidenceQuality(quality, {
                     id: duplicate.id,
                     type: params.type,
                     role: "acceptance",
@@ -907,7 +929,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
                     summary: params.summary,
                     passed: true,
                     references: params.references,
-                    quality: params.quality,
+                    quality,
                 },
                 criterionIds,
             });
@@ -934,7 +956,7 @@ export function registerTaskTools(pi, store, idGenerator = new SequentialIdGener
             impact: Type.Optional(Type.String()),
         }),
         execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
-            const decisionId = idGenerator.next("D");
+            const decisionId = idGenerator.next("D", store.getState());
             const decision = {
                 id: decisionId,
                 question: params.question,
@@ -1067,15 +1089,16 @@ function evidenceQualitySchema() {
             maxLength: MAX_EVIDENCE_REFERENCE_LENGTH,
             description: `Evidence source, at most ${MAX_EVIDENCE_REFERENCE_LENGTH} characters`,
         }),
-        reproducible: Type.Boolean(),
+        reproducible: Type.Boolean({
+            description: "Must be true: others can recheck the result. For user_acceptance, cite the recorded reply instead of asking again.",
+        }),
         verifier: Type.Enum(["agent", "tool", "user", "external"]),
         command: Type.String({
             maxLength: MAX_EVIDENCE_REFERENCE_LENGTH,
             description: "Exact command or verification action (maximum 300 characters). For longer commands, preserve the original command and observed output in an artifact, use a short artifact reference here, and link it in artifactRefs. Do not shorten or rerun a successful check just to fit this field.",
         }),
         artifactRefs: Type.Array(Type.String({ minLength: 1, maxLength: MAX_EVIDENCE_REFERENCE_LENGTH }), {
-            minItems: 1,
-            description: "Required nonempty field for every evidence type; exact command or verification-action references count as artifacts.",
+            description: "Artifact references for every evidence type; exact command or verification-action references count as artifacts. Pass [] to reuse nonblank top-level references.",
         }),
         observedOutput: Type.String({
             maxLength: MAX_EVIDENCE_OBSERVED_OUTPUT_LENGTH,
@@ -1130,6 +1153,33 @@ function planStepInputs(planSteps, initialSteps) {
         evidenceRequired: true,
         allowedActions: [],
     }));
+}
+/** Deduplication, assessment and persistence must all see the same artifacts. */
+function resolveArtifactRefs(params) {
+    if (params.quality?.artifactRefs?.length !== 0 ||
+        !params.references?.some((reference) => reference.trim()))
+        return params;
+    return {
+        ...params,
+        quality: { ...params.quality, artifactRefs: [...params.references] },
+    };
+}
+/** Omitted links target the current step only; its criteria need explicit proof. */
+function resolveEvidenceParams(state, params) {
+    const resolved = resolveArtifactRefs(params);
+    if (params.step_ids?.length || params.criterion_ids?.length)
+        return resolved;
+    const task = state.tasks[params.task_id];
+    const step = task && selectStep(task);
+    return step ? { ...resolved, step_ids: [step.id] } : resolved;
+}
+function ambiguousSupersession(task, evidenceIds) {
+    for (const id of evidenceIds ?? []) {
+        const warning = task && unresolvedEvidenceCollision(task, id);
+        if (warning)
+            return new TaskTransitionError(warning);
+    }
+    return undefined;
 }
 function evidenceAssessmentInput(params, task) {
     return {
@@ -1232,7 +1282,6 @@ function rejectedMutationResult(error, state, event, usage) {
             `- retry_with: ${recovery.retry_with}`,
             `- minimum_params: ${JSON.stringify(recovery.minimum_params)}`,
             `- do_not_retry_same_call: ${recovery.do_not_retry_same_call}`,
-            `- reason: ${recovery.reason}`,
             REJECTION_REPORTING_GUIDANCE,
             ...(recovery.transition_recovery
                 ? [`- next_action: ${recovery.transition_recovery.next_action}`]
@@ -1699,12 +1748,11 @@ function selectTask(state, taskId) {
         return state.tasks[taskId];
     return state.activeTaskId ? state.tasks[state.activeTaskId] : undefined;
 }
-function nextEvidenceId(state, _generator, reservedIds = new Set()) {
-    const usedIds = new Set(Object.values(state.tasks).flatMap((task) => task.evidence.map((evidence) => evidence.id)));
-    let number = 1;
-    while (usedIds.has(`E${number}`) || reservedIds.has(`E${number}`))
-        number += 1;
-    const id = `E${number}`;
+function nextEvidenceId(state, generator, reservedIds = new Set()) {
+    let id = generator.next("E", state);
+    // A batch allocates several IDs against one committed state.
+    while (reservedIds.has(id))
+        id = `E${BigInt(id.slice(1)) + 1n}`;
     reservedIds.add(id);
     return id;
 }

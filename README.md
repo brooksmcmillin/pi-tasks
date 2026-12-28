@@ -314,6 +314,39 @@ and recovery guidance; chat/OMP responses can also identify the unsupported clai
 and missing observation. See the [evidence calibration report](docs/semantic-evidence-calibration.md)
 for the bounded native evaluation and its limits.
 
+A plan step rejected solely because the minimum of its five judgment
+confidences is below 0.70 gets one isolated re-assessment of that step alone.
+The 0.70 threshold is unchanged, substantive rejections are not retried, and a
+still-low second assessment fails closed. Plan rejection diagnostics list
+all five judgment values with confidences. Recheck provenance is optional, so
+older version 2 histories replay unchanged.
+
+Every new plan step also gets a compact evidence contract: a stable slot ID,
+the expected-output claim, linked criteria, an observation requirement, and
+verification hints. It is derived deterministically from the accepted step, so
+it adds no provider-specific generation and cannot invent scope. `task_focus`,
+`task_next`, and `task_resume` expose this contract. When `task_evidence` omits
+both step and criterion IDs, pi-tasks binds the evidence to the current step
+only. Linked criteria stay pending until selected explicitly.
+
+If the same command or file backs both fields, pass `quality.artifactRefs: []`
+to reuse `references`. A nonempty `quality.artifactRefs` list takes precedence.
+
+`quality.reproducible` must be `true`: someone else must be able to check the
+observation. For `user_acceptance`, cite the recorded reply in `references`
+and describe how to check it in `quality.command`. The user need not repeat
+the approval.
+
+Passing evidence is classified into four independent judgments: an actual
+observation exists, its source is traceable, it supports the persisted contract,
+and it contains no material contradiction. pi-tasks derives the final decision
+instead of asking the model to choose it. If a valid Pi classifier result has
+no substantive rejection but one or more judgments remain below 0.70, the same
+classifier gets one focused follow-up containing only those judgments and the
+same record. Commands and tests are never rerun. Continued uncertainty,
+insufficient support, or a failed or invalid follow-up leaves the evidence
+unrecorded. Pi chat and Oh My Pi evidence assessments remain single-call.
+
 Semantic calls consume model tokens and can add latency. Pi classifier/chat calls
 send only the assessment payload. Oh My Pi ephemeral turns may include the
 current conversation snapshot according to the host's side-turn contract; use
@@ -720,6 +753,7 @@ configuration or manual sign-off is required.
 
 - Decomposition stops at depth 4. A still-non-atomic step then recommends an explicit `task_update` blocker so its remaining scope can be planned as a flat successor; pi-tasks never marks it done or creates the successor automatically.
 - Evidence fields expose the same limits enforced by the reducer: summaries 500 characters, observed output 1,000, and each reference/source/command 300. Retry templates preserve valid values and replace invalid over-limit values with explicit placeholders.
+- New steps persist compact evidence contracts. Legacy steps derive the same contract at render time, and legacy snapshots without the additive field remain readable. Omitted evidence links resolve only to the single current step; ambiguous or off-step evidence still requires explicit IDs and the existing override contract.
 - `task_update.scope` requires `activity`; `scope_change` and `off_plan` also require `scope_reason`. Missing fields return a targeted `task_update` recovery using the public snake_case parameter names.
 - With a readable/writable host session transcript, structured rejection text is capped at 3,000 characters: reason, next action, changed/omitted top-level suggestion fields, and a transcript/tool-call locator. Exact arguments and the original response are retained in `toolResult.details.rejectionDiagnostic`; existing structured recovery fields remain in `details`. Locate the JSONL tool result by `message.toolCallId` to recover them. No separate artifact store is used. This relies on normal host tool-result persistence, not a durable-write acknowledgement; if the transcript is missing/inaccessible or its locator cannot fit, the full inline response is preserved instead. Host schema errors before execution are unchanged.
 - Rejection reports should retain each relevant submitted payload and returned error (or exact transcript references). Distinguish an exact recovery submission from an adapted scaffold and name omitted/changed fields; unsubmitted variants remain untested. Failed submissions do not prove that no valid plan is possible. If suggested fields are unavailable in the installed schema, report the mismatch rather than submitting unsupported fields or repeating known-invalid calls.
@@ -727,8 +761,9 @@ configuration or manual sign-off is required.
 - Empty or omitted `criterionIds` on new and decomposed steps auto-link the available task criteria; non-empty arrays must contain known generated IDs.
 - Plan, decomposition, replan, and rework quality is assessed through the native Pi/OMP model boundary. Plan schemas do not accept caller-supplied granularity scores; bounded `allowedActions` remain required guidance.
 - Current-step classification also requires a native assessment; caller flags cannot override the model. Passing evidence uses the same assessment boundary through `task_evidence`, `task_verify_step`, and `task_evidence_batch`.
-- Assessment failures are fail-closed and retryable. Rejected calls persist nothing, consume no task/evidence IDs, and never fall back to keyword regexes.
+- Assessment failures are fail-closed and retryable. Rejected calls persist nothing, consume no task/evidence IDs, and never fall back to keyword regexes. Recovery text prints the rejection error once under `Error:` instead of repeating it in the recovery block.
 - Event timestamps remain ordering metadata, while collision-resistant IDs distinguish writes that occur in the same millisecond. Existing version 1/2 histories replay without deduplicating legacy IDs.
+- Evidence and decision IDs continue from the selected branch on restart, resume, and tree navigation. If an older session assigned the same ID to different observations in one task, replay keeps them as e.g. `E1`, `E1~2`, and `E1~3` without editing the session file. Identical retries still deduplicate.
 - Malformed snapshots are rejected atomically: replay keeps the last valid state and reports the skipped entry instead of replacing state with an incomplete snapshot.
 - A failed evidence occurrence is reusable only while unresolved. After a passing rerun explicitly supersedes it, an identical later failure is recorded as a new blocker. Post-commit UI or tool-activation failures return a persisted-mutation warning rather than telling the caller to retry.
 - Blocked and review tasks remain selected until completion or cancellation, so resume guidance targets the existing task and blocker.
@@ -745,7 +780,7 @@ configuration or manual sign-off is required.
 - A completed step or satisfied criterion has a non-superseded failing acceptance record
 - Completion evidence contains no active acceptance record
 - Unresolved blockers remain
-- Unresolved scope drift warnings remain
+- Unresolved scope drift or evidence ID collision warnings remain
 - All evidence is only `not_verified`
 
 Forced completion requires `force_with_reason` and produces a low-confidence warning.
@@ -798,6 +833,14 @@ its source/cwd provenance and explicit evidence-transport proof limits.
 Reasoned skipped steps, including legacy session entries without `supersededBy`,
 do not require execution evidence. Skipping does not satisfy acceptance criteria
 or erase linked failures; those still require ordinary verification.
+
+If Pi reports an evidence ID collision, inspect the task and its links with
+`/tasks detail`. An earlier completion may be skipped. After review, acknowledge
+the relevant warning with `task_update` (for example,
+`resolve_warnings: ["evidence_id_collision: E1 ->"]`). Acknowledgement does not
+clear failed runs. A rerun that referred to an already ambiguous ID cannot
+resolve those failures: record a fresh check with the explicit failed IDs
+(e.g. `supersedes_evidence_ids: ["E1", "E1~2"]` with a `reason`) and their original steps and criteria.
 
 ## Token Efficiency
 

@@ -9,7 +9,12 @@ import {
 	type TaskStatus,
 	type TaskStep,
 } from "./model.ts";
-import { hasFreshCriterionEvidence } from "./reducer.ts";
+import {
+	effectiveSupersedes,
+	getStepEvidenceContract,
+	hasFreshCriterionEvidence,
+	unresolvedEvidenceCollision,
+} from "./reducer.ts";
 import { isSupportAction, SUPPORT_ACTIONS } from "./support-actions.ts";
 
 const STATUS_ORDER: TaskStatus[] = [
@@ -136,9 +141,9 @@ function formatEvidenceSupersession(
 	task: Task,
 	evidence: Task["evidence"][number],
 ): string {
-	const supersedes = evidence.supersedesEvidenceIds ?? [];
+	const supersedes = effectiveSupersedes(task, evidence);
 	const supersededBy = task.evidence
-		.filter((item) => (item.supersedesEvidenceIds ?? []).includes(evidence.id))
+		.filter((item) => effectiveSupersedes(task, item).includes(evidence.id))
 		.map((item) => item.id);
 	return `${supersedes.length ? `; supersedes:${supersedes.join(",")}` : ""}${evidence.supersessionReason ? `; reason:${compactDetail(evidence.supersessionReason)}` : ""}${supersededBy.length ? `; superseded by:${supersededBy.join(",")}` : ""}`;
 }
@@ -197,6 +202,12 @@ export function formatTaskFocus(state: TaskState): string {
 		);
 		if (step.parentStepId) lines.push(`Parent step: ${step.parentStepId}`);
 		lines.push(`Expected output: ${compactDetail(step.expectedOutput)}`);
+		const evidenceContract = getStepEvidenceContract(step);
+		lines.push(`Evidence slot: ${evidenceContract.id}`);
+		lines.push(`Claim: ${compactDetail(evidenceContract.claim)}`);
+		lines.push(
+			`Observation required: ${compactDetail(evidenceContract.observationRequirement)}`,
+		);
 		lines.push(
 			`Evidence: ${step.evidenceIds.length ? step.evidenceIds.join(",") : "none"}${step.evidenceRequired ? " (required)" : ""}`,
 		);
@@ -271,7 +282,13 @@ export function buildTaskResume(state: TaskState): TaskResumeContext {
 			(decision) =>
 				`${decision.id}: ${compactDetail(decision.question)} -> ${compactDetail(decision.decision)}`,
 		);
-	const mode = getExecutionMode(task, step, blockers.length > 0, gaps);
+	const reviewCollision = !step && unresolvedEvidenceCollision(task);
+	const mode = getExecutionMode(
+		task,
+		step,
+		blockers.length > 0 || Boolean(reviewCollision),
+		gaps,
+	);
 	const recommendedTool = getRecommendedTool(mode, step);
 	const nextAllowedActions = withSupportActions([
 		recommendedTool,
@@ -298,6 +315,7 @@ export function buildTaskResume(state: TaskState): TaskResumeContext {
 					currentStepLineage: getStepLineage(task, step),
 					expectedOutput: compactDetail(step.expectedOutput),
 					evidenceRequired: step.evidenceRequired,
+					evidenceContract: structuredClone(getStepEvidenceContract(step)),
 					evidenceIds: [...step.evidenceIds],
 					criterionIds: [...step.criterionIds],
 					allowedActions: step.allowedActions.map(compactRef),
@@ -357,6 +375,13 @@ export function formatTaskResume(state: TaskState): string {
 		}
 		if (resume.expectedOutput) {
 			lines.push(`Expected output: ${resume.expectedOutput}`);
+		}
+		if (resume.evidenceContract) {
+			lines.push(`Evidence slot: ${resume.evidenceContract.id}`);
+			lines.push(`Claim: ${compactDetail(resume.evidenceContract.claim)}`);
+			lines.push(
+				`Observation required: ${compactDetail(resume.evidenceContract.observationRequirement)}`,
+			);
 		}
 		lines.push(
 			`Evidence: ${resume.evidenceIds.length ? resume.evidenceIds.join(",") : "none"}${resume.evidenceRequired ? " (required)" : ""}`,
@@ -527,6 +552,13 @@ export function formatTaskNext(state: TaskState): string {
 	if (resume.currentStepId) {
 		lines.push(`Current step lock: ${resume.currentStepId}`);
 	}
+	if (resume.evidenceContract && resume.mode === "verifying") {
+		lines.push(`Evidence slot: ${resume.evidenceContract.id}`);
+		lines.push(`Claim: ${compactDetail(resume.evidenceContract.claim)}`);
+		lines.push(
+			`Observation required: ${compactDetail(resume.evidenceContract.observationRequirement)}`,
+		);
+	}
 	if (resume.minimumParams) {
 		lines.push(`Minimum params: ${formatMinimumParams(resume.minimumParams)}`);
 	}
@@ -546,6 +578,8 @@ export function formatTaskNext(state: TaskState): string {
 
 export function getVerificationGaps(task: Task): string[] {
 	const gaps: string[] = [];
+	if (unresolvedEvidenceCollision(task))
+		gaps.push("evidence ID collision needs review");
 	const incompleteStep = (task.planSteps ?? []).find(
 		(step) => step.status !== "done" && step.status !== "skipped",
 	);
@@ -609,7 +643,7 @@ function hasActiveAcceptanceEvidence(
 				(replacement.role ?? "acceptance") === "acceptance" &&
 				replacement.passed === true &&
 				Boolean(replacement.supersessionReason?.trim()) &&
-				(replacement.supersedesEvidenceIds ?? []).includes(evidenceId),
+				effectiveSupersedes(task, replacement).includes(evidenceId),
 		);
 	});
 }
@@ -738,6 +772,7 @@ function getMinimumParams(
 		};
 	}
 	if (recommendedTool === "task_evidence") {
+		const contract = step ? getStepEvidenceContract(step) : undefined;
 		return {
 			task_id: task.id,
 			...recoveryEvidenceFields(),
@@ -752,6 +787,11 @@ function getMinimumParams(
 							criterion.status !== "skipped",
 					)
 					.map((criterion) => criterion.id),
+			...(contract
+				? {
+						summary: `<actual observed result establishing: ${compactDetail(contract.claim)}>`,
+					}
+				: {}),
 			references: ["<artifact path or command>"],
 		};
 	}
@@ -760,6 +800,7 @@ function getMinimumParams(
 			task_id: task.id,
 			step_id: step.id,
 			...recoveryEvidenceFields(),
+			summary: `<actual observed result establishing: ${compactDetail(getStepEvidenceContract(step).claim)}>`,
 			references: ["<artifact path or command>"],
 		};
 	}
@@ -773,6 +814,10 @@ function getMinimumParams(
 			status: "active",
 			reason: "<how the blocker was resolved>",
 		};
+	}
+	if (recommendedTool === "task_update" && !step) {
+		const warning = unresolvedEvidenceCollision(task);
+		if (warning) return { task_id: task.id, resolve_warnings: [warning] };
 	}
 	if (recommendedTool === "task_update" && step) {
 		return {
@@ -880,6 +925,9 @@ function buildResumeInstruction(
 ): string {
 	if (task.status === "blocked") {
 		return "Resolve the blocker with task_update before continuing execution. task_rework can record remediation but does not resolve blockers.";
+	}
+	if (!step && unresolvedEvidenceCollision(task)) {
+		return "Review the recovered evidence links, then acknowledge the collision with task_update.resolve_warnings.";
 	}
 	if (!step) {
 		return gaps.length > 0

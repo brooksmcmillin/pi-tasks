@@ -3,6 +3,7 @@ import { registerCompactionPilot } from "./src/compaction-pilot.js";
 import { createContinuationAdvisory } from "./src/continuation.js";
 import { createEventId } from "./src/ids.js";
 import { PICKUP_OWNERSHIP_EVENT, pickupOwnsRecovery, } from "./src/pickup-ownership.js";
+import { unresolvedEvidenceCollision } from "./src/reducer.js";
 import { buildTaskResume } from "./src/render.js";
 import { createSemanticCapabilityMonitor } from "./src/semantic-capability.js";
 import { TASK_STATE_EVENT, TASK_TELEMETRY_EVENT, TASK_WIDGET_ID, } from "./src/state-events.js";
@@ -80,6 +81,10 @@ export default function (pi) {
         updateTaskUi(pi, ctx, result.state, reason);
         if (result.malformedEvents.length > 0) {
             ctx.ui.notify(`pi-tasks skipped ${result.malformedEvents.length} malformed event(s)`, "warning");
+        }
+        const recovered = Object.values(result.state.tasks).filter((task) => unresolvedEvidenceCollision(task));
+        if (recovered.length > 0) {
+            ctx.ui.notify(`pi-tasks recovered conflicting evidence IDs in ${recovered.map((task) => task.id).join(", ")}. Review /tasks detail before completion.`, "warning");
         }
         await semanticMonitor.refresh(ctx);
     };

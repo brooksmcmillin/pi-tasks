@@ -1,3 +1,5 @@
+import { EVIDENCE_CONTRACT_VERSION } from "./model.js";
+import { semanticProvenanceProblem } from "./semantic-assessment.js";
 import { isObjectRecord } from "./type-guards.js";
 const TASK_STATUSES = {
     pending: true,
@@ -297,9 +299,21 @@ function evidenceIssue(value, taskId, taskLabel) {
     if (value.supersessionReason !== undefined &&
         typeof value.supersessionReason !== "string")
         return `${taskLabel} evidence ${value.id}.supersessionReason must be a string`;
-    if (value.semanticAssessment !== undefined &&
-        !isObjectRecord(value.semanticAssessment)) {
-        return `${taskLabel} evidence ${value.id}.semanticAssessment must be an object`;
+    if (value.semanticAssessment !== undefined) {
+        const label = `${taskLabel} evidence ${value.id}.semanticAssessment`;
+        if (!isObjectRecord(value.semanticAssessment)) {
+            return `${label} must be an object`;
+        }
+        if (value.semanticAssessment.contract !== undefined) {
+            const contractIssue = evidenceContractIssue(value.semanticAssessment.contract, `${label}.contract`);
+            if (contractIssue)
+                return contractIssue;
+        }
+        if (value.semanticAssessment.judgments !== undefined) {
+            const judgmentsIssue = evidenceJudgmentsIssue(value.semanticAssessment.judgments, `${label}.judgments`);
+            if (judgmentsIssue)
+                return judgmentsIssue;
+        }
     }
     return qualityIssue(value.quality, `${taskLabel} evidence ${value.id}.quality`);
 }
@@ -368,14 +382,90 @@ function stepIssue(value, taskId, taskLabel) {
             return `${taskLabel} step ${value.id}.${field} must be a string`;
         }
     }
-    if (value.semanticAssessment !== undefined &&
-        !isObjectRecord(value.semanticAssessment)) {
-        return `${taskLabel} step ${value.id}.semanticAssessment must be an object`;
+    if (value.evidenceContract !== undefined) {
+        const contractLabel = `${taskLabel} step ${value.id}.evidenceContract`;
+        const contractIssue = evidenceContractIssue(value.evidenceContract, contractLabel, String(value.id));
+        if (contractIssue)
+            return contractIssue;
+        const contract = value.evidenceContract;
+        if (contract.id !== `${String(value.id)}-V1` ||
+            contract.claim !== value.expectedOutput ||
+            !sameStringArrays(contract.criterionIds, value.criterionIds) ||
+            !sameStringArrays(contract.verificationHints, value.allowedActions)) {
+            return `${contractLabel} does not match its plan step`;
+        }
+    }
+    if (value.semanticAssessment !== undefined) {
+        const label = `${taskLabel} step ${value.id}.semanticAssessment`;
+        if (!isObjectRecord(value.semanticAssessment)) {
+            return `${label} must be an object`;
+        }
+        const { recheck } = value.semanticAssessment;
+        if (recheck !== undefined) {
+            if (!isObjectRecord(recheck))
+                return `${label}.recheck must be an object`;
+            if (semanticProvenanceProblem(recheck.provenance)) {
+                return `${label}.recheck.provenance is invalid`;
+            }
+        }
     }
     const granularityIssue = granularityCheckIssue(value.granularityCheck, `${taskLabel} step ${value.id}.granularityCheck`);
     if (granularityIssue)
         return granularityIssue;
     return planQualityIssue(value.planQuality, `${taskLabel} step ${value.id}.planQuality`);
+}
+function sameStringArrays(left, right) {
+    return (Array.isArray(left) &&
+        Array.isArray(right) &&
+        left.length === right.length &&
+        left.every((value, index) => value === right[index]));
+}
+function evidenceContractIssue(value, label, expectedStepId) {
+    if (!isObjectRecord(value))
+        return `${label} must be an object`;
+    if (value.version !== EVIDENCE_CONTRACT_VERSION) {
+        return `${label}.version is invalid`;
+    }
+    if (!isNonEmptyString(value.id))
+        return `${label}.id is required`;
+    if (!isNonEmptyString(value.stepId))
+        return `${label}.stepId is required`;
+    if (expectedStepId && value.stepId !== expectedStepId) {
+        return `${label}.stepId is invalid`;
+    }
+    if (!isNonEmptyString(value.claim))
+        return `${label}.claim is required`;
+    if (!isNonEmptyString(value.observationRequirement)) {
+        return `${label}.observationRequirement is required`;
+    }
+    if (!isStringArray(value.criterionIds)) {
+        return `${label}.criterionIds must be a string array`;
+    }
+    if (!isStringArray(value.verificationHints)) {
+        return `${label}.verificationHints must be a string array`;
+    }
+    return undefined;
+}
+function evidenceJudgmentsIssue(value, label) {
+    if (!isObjectRecord(value))
+        return `${label} must be an object`;
+    for (const name of [
+        "actualObservation",
+        "sourceTraceable",
+        "claimSupported",
+        "contradictionFree",
+    ]) {
+        const judgment = value[name];
+        if (!isObjectRecord(judgment))
+            return `${label}.${name} must be an object`;
+        if (typeof judgment.value !== "boolean") {
+            return `${label}.${name}.value must be a boolean`;
+        }
+        if (!isBoundedNumber(judgment.confidence, 0, 1)) {
+            return `${label}.${name}.confidence must be between 0 and 1`;
+        }
+    }
+    return undefined;
 }
 function granularityCheckIssue(value, label) {
     if (!isObjectRecord(value))

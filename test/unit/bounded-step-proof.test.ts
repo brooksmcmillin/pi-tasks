@@ -51,15 +51,19 @@ async function harness(
 				);
 				return {
 					provider: "test",
-					model: "controlled-target-judgment",
+					model: model.id,
 					stopReason: "stop",
 					timestamp: Date.now(),
-					answers: {
-						passing_evidence_supported: {
-							type: "bool",
-							probability: supported ? 0.95 : 0.05,
-						},
-					},
+					answers: Object.fromEntries(
+						Object.keys(context.questions).map((name) => [
+							name,
+							{
+								type: "bool" as const,
+								probability:
+									supported || name !== "claimSupported" ? 0.95 : 0.05,
+							},
+						]),
+					),
 				};
 			},
 		},

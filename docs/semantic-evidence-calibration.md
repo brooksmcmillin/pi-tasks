@@ -88,6 +88,16 @@ and authorization policies are unchanged. No generated API client is involved;
 filters: `release-check` runs all unit tests and the native suite, including the
 new unit files. This code delivery does not activate an installed extension.
 
+## Typed judgments after the upstream 0.4.2 merge
+
+Prompt `2026-12-28.evidence.v4` replaces the single decision with four typed
+judgments and a deterministic decision. One run of each corpus on native
+`pi_chat`, `openai-codex/gpt-6.1-sol` matched **9/9** ([results](evidence-benchmark-typed.json),
+2026-12-28T18:14:15.733Z) and **2/2** ([results](bounded-step-benchmark-typed.json),
+2026-12-28T18:14:26.657Z), with no false positives, false negatives or errors. This does
+not measure classifier or OMP accuracy, including the classifier-only recheck.
+The sections below describe earlier prompts.
+
 ## Bounded step/final-gate evaluation — task 7980
 
 The two-case synthetic corpus in `test/fixtures/bounded-step-evidence.ts` models

@@ -7,6 +7,7 @@ import { validateHandoff } from "./handoff.ts";
 import {
 	type AcceptanceCriterion,
 	createEmptyState,
+	EVIDENCE_CONTRACT_VERSION,
 	type EvidenceQuality,
 	type EvidenceSemanticAssessment,
 	isAtMaximumDecompositionDepth,
@@ -16,7 +17,7 @@ import {
 	MAX_EVIDENCE_SUMMARY_LENGTH,
 	type PlanQuality,
 	type PlanSemanticAssessment,
-	SEMANTIC_ASSESSMENT_VERSION,
+	type StepEvidenceContract,
 	type StepSemanticAssessment,
 	type Task,
 	type TaskEvent,
@@ -28,12 +29,19 @@ import {
 	type TaskStepInput,
 } from "./model.ts";
 import {
+	deriveEvidenceSemanticResult,
+	EVIDENCE_PROMPT_VERSION,
+	EVIDENCE_RECHECK_PROMPT_VERSION,
+	formatStepJudgmentDiagnostics,
 	hashEvidenceAssessmentInput,
 	hashPlanAssessmentInput,
 	hashStepSemanticInput,
+	isolatedStepInput,
 	MIN_SEMANTIC_CONFIDENCE,
 	type PlanAssessmentInput,
 	planDiagnosisIssues,
+	planStepSemanticIssues,
+	semanticProvenanceProblem,
 } from "./semantic-assessment.ts";
 import { snapshotStateIssue } from "./snapshot-validation.ts";
 import {
@@ -42,11 +50,6 @@ import {
 } from "./support-actions.ts";
 
 const TERMINAL_STATUSES: TaskStatus[] = ["done", "cancelled"];
-const SEMANTIC_ASSESSMENT_STRATEGIES = new Set([
-	"pi_classifier",
-	"pi_chat",
-	"omp_ephemeral",
-]);
 const EVIDENCE_SEMANTIC_ISSUES = new Set([
 	"missing_observation",
 	"hedged_claim",
@@ -54,7 +57,6 @@ const EVIDENCE_SEMANTIC_ISSUES = new Set([
 	"contradictory_result",
 	"uncertain",
 ]);
-const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
 
 export type TaskTransitionErrorCode =
 	| "scope_activity_required"
@@ -667,6 +669,28 @@ function validateReworkSteps(steps: TaskStepInput[]): void {
 	}
 }
 
+type TaskUpdateBlocker = NonNullable<
+	Extract<TaskEvent, { type: "task.updated" }>["blocker"]
+>;
+
+function normalizeTaskUpdateBlocker(
+	blocker: TaskUpdateBlocker | undefined,
+	replay: boolean,
+): TaskUpdateBlocker | undefined {
+	if (!blocker) return undefined;
+	const reason = blocker.reason.trim();
+	const neededToUnblock = blocker.neededToUnblock.trim();
+	// Some hosts serialize an unselected optional object with empty strings.
+	if (!reason && !neededToUnblock) return undefined;
+	// Histories that recorded a partial blocker must keep their other updates.
+	if (replay) return { ...blocker, reason, neededToUnblock };
+	if (!reason) throw new TaskTransitionError("Blocker reason is required");
+	if (!neededToUnblock) {
+		throw new TaskTransitionError("Blocker neededToUnblock is required");
+	}
+	return { ...blocker, reason, neededToUnblock };
+}
+
 function updateTask(
 	state: TaskState,
 	event: Extract<TaskEvent, { type: "task.updated" }>,
@@ -674,7 +698,9 @@ function updateTask(
 ): TaskState {
 	const task = requireTask(state, event.taskId);
 	const previousStatus = task.status;
-	if (event.status) validateStatusTransition(task, event.status, event);
+	const blocker = normalizeTaskUpdateBlocker(event.blocker, replay);
+	if (event.status)
+		validateStatusTransition(task, event.status, event, blocker);
 	if (event.stepGranularityCheck) {
 		classifyCurrentStep(state, task, event, replay);
 	} else if (event.stepId || event.stepStatus) updatePlanStep(task, event);
@@ -686,13 +712,13 @@ function updateTask(
 		task.currentStep = event.currentStep;
 	}
 	if (event.nextAction !== undefined) task.nextAction = event.nextAction;
-	if (event.blocker) {
+	if (blocker) {
 		task.blockers.push({
 			id: `${task.id}-B${task.blockers.length + 1}`,
 			taskId: task.id,
-			reason: event.blocker.reason,
-			blockedBy: event.blocker.blockedBy,
-			neededToUnblock: event.blocker.neededToUnblock,
+			reason: blocker.reason,
+			blockedBy: blocker.blockedBy,
+			neededToUnblock: blocker.neededToUnblock,
 			since: event.createdAt,
 		});
 	}
@@ -782,6 +808,21 @@ function classifyCurrentStep(
 	task.nextAction = step.text;
 }
 
+// The prefix doubles as the stable resolve_warnings key across snapshots.
+const COLLISION_WARNING = "evidence_id_collision: ";
+
+function collisionKey(id: string, alias?: string): string {
+	return `${COLLISION_WARNING}${id} -> ${alias === undefined ? "" : `${alias}.`}`;
+}
+
+export function unresolvedEvidenceCollision(
+	task: Task,
+	id?: string,
+): string | undefined {
+	const prefix = id === undefined ? COLLISION_WARNING : collisionKey(id);
+	return task.warnings.find((warning) => warning.startsWith(prefix));
+}
+
 function addEvidence(
 	state: TaskState,
 	event: Extract<TaskEvent, { type: "task.evidence_added" }>,
@@ -792,7 +833,7 @@ function addEvidence(
 		evidence.semanticAssessment = event.semanticAssessment;
 	validateEventEvidence(task, event, evidence);
 	const duplicate = findDuplicateEvidence(task, evidence);
-	// Keep legacy replay unchanged; rework and contract-bound proof need unique IDs.
+	// Rework baselines and contract-bound proof need unique IDs; legacy collisions are aliased below.
 	if (
 		!duplicate &&
 		(evidence.assessedContract ||
@@ -805,9 +846,23 @@ function addEvidence(
 			`Evidence ID ${evidence.id} already exists with different content`,
 		);
 	}
-	if (!duplicate) validateEvidenceSupersession(task, evidence);
+	if (!duplicate) {
+		// Older extension instances restarted their counters at E1. Content
+		// retries above still reuse their original links. Never take a future En.
+		if (task.evidence.some((item) => item.id === evidence.id)) {
+			const original = evidence.id;
+			const used = new Set(task.evidence.map((item) => item.id));
+			let suffix = 2;
+			while (used.has(`${original}~${suffix}`)) suffix++;
+			evidence.id = `${original}~${suffix}`;
+			task.warnings.push(
+				`${collisionKey(original, evidence.id)} Review links and use task_update.resolve_warnings before superseding ${original}.`,
+			);
+		}
+		validateEvidenceSupersession(task, evidence);
+		task.evidence.push(evidence);
+	}
 	const resolvedEvidence = duplicate ?? evidence;
-	if (!duplicate) task.evidence.push(evidence);
 	linkEvidenceToCriteria(task, resolvedEvidence, event.criterionIds ?? []);
 	linkEvidenceToSteps(
 		task,
@@ -856,7 +911,16 @@ function validateEventEvidence(
 			evidence.semanticAssessment.contractVersion,
 		);
 	}
-	validateEvidence(evidence, event.version === 2, evidence.assessedContract);
+	validateEvidence(
+		evidence,
+		event.version === 2,
+		evidence.assessedContract,
+		task,
+		event.type === "task.step_verified"
+			? [event.stepId]
+			: (event.stepIds ?? []),
+		event.criterionIds ?? [],
+	);
 }
 
 function materializeEvidence(
@@ -1031,6 +1095,27 @@ function validateEvidenceStepLock(
 			`Evidence step_ids must target current step ${currentStep.id}; overrideReason is required for ${outsideCurrentStep.join(",")}`,
 		);
 	}
+}
+
+// Keep the declared links for content deduplication, but only honor links
+// that predate a target's first unresolved collision. The first alias can
+// itself be a valid rerun of the only failure known at that point.
+export function effectiveSupersedes(
+	task: Task,
+	evidence: TaskEvidence,
+): string[] {
+	const links = evidence.supersedesEvidenceIds ?? [];
+	if (!links.length || !task.warnings.length) return links;
+	return links.filter((id) => {
+		const conflict = unresolvedEvidenceCollision(task, id);
+		if (!conflict) return true;
+		for (const item of task.evidence) {
+			if (item.id === evidence.id) return true;
+			if (conflict.startsWith(collisionKey(id, item.id))) return false;
+		}
+		// Not yet appended: it may itself be the first alias.
+		return conflict.startsWith(collisionKey(id, evidence.id));
+	});
 }
 
 function recordDecision(
@@ -1217,13 +1302,14 @@ function validatePlanSemanticAssessment(
 				`Semantic assessment result ${index + 1} does not match its plan step`,
 			);
 		}
-		validateStepSemanticAssessment(result, index);
+		validateStepSemanticAssessment(result, index, input);
 	}
 }
 
 function validateStepSemanticAssessment(
 	assessment: StepSemanticAssessment,
 	index: number,
+	input: PlanAssessmentInput,
 ): void {
 	if (
 		typeof assessment.specific?.value !== "boolean" ||
@@ -1251,17 +1337,12 @@ function validateStepSemanticAssessment(
 			`Semantic assessment result ${index + 1} has invalid confidence`,
 		);
 	}
-	const expectedIssues = expectedPlanSemanticIssues(assessment);
-	if (
-		assessment.issues.length !== expectedIssues.length ||
-		assessment.issues.some(
-			(issue, issueIndex) => issue !== expectedIssues[issueIndex],
-		)
-	) {
+	if (!hasExpectedPlanSemanticIssues(assessment)) {
 		throw new TaskTransitionError(
 			`Semantic assessment result ${index + 1} has inconsistent issues`,
 		);
 	}
+	validateStepSemanticRecheck(assessment, index, input);
 	const minimumConfidence = Math.min(...confidences.slice(0, 5));
 	if (assessment.confidence !== minimumConfidence) {
 		throw new TaskTransitionError(
@@ -1293,35 +1374,64 @@ function validateStepSemanticAssessment(
 	}
 }
 
-function expectedPlanSemanticIssues(
+function hasExpectedPlanSemanticIssues(
 	assessment: StepSemanticAssessment,
-): string[] {
-	const issues: string[] = [];
-	if (!assessment.specific.value)
-		issues.push("step description is not specific enough");
-	if (assessment.actionCount.value === "multiple")
-		issues.push("step contains multiple independent actions");
-	if (assessment.actionCount.value === "unclear")
-		issues.push("independent action count is unclear");
-	if (assessment.outputCount.value === "multiple")
-		issues.push("step contains multiple independently observable outputs");
-	if (assessment.outputCount.value === "unclear")
-		issues.push("observable output count is unclear");
-	if (assessment.verificationCount.value === "multiple")
-		issues.push("step requires multiple independent verification methods");
-	if (assessment.verificationCount.value === "unclear")
-		issues.push("verification method count is unclear");
-	if (assessment.hiddenSubtasks.value)
-		issues.push("step contains hidden subtasks");
-	if (assessment.confidence < MIN_SEMANTIC_CONFIDENCE) {
-		issues.push(
-			`semantic assessment confidence ${assessment.confidence.toFixed(2)} is below ${MIN_SEMANTIC_CONFIDENCE.toFixed(2)}`,
+): boolean {
+	const judgmentIssues = planStepSemanticIssues(assessment);
+	const diagnosisIssues = planDiagnosisIssues(
+		assessment.diagnosis,
+		assessment.decision,
+	);
+	if (sameStrings(assessment.issues, [...judgmentIssues, ...diagnosisIssues]))
+		return true;
+	if (assessment.confidence >= MIN_SEMANTIC_CONFIDENCE) return false;
+	const legacyIssues = [
+		...judgmentIssues.slice(0, -1),
+		`semantic assessment confidence ${assessment.confidence.toFixed(2)} is below ${MIN_SEMANTIC_CONFIDENCE.toFixed(2)}`,
+		...diagnosisIssues,
+	];
+	return sameStrings(assessment.issues, legacyIssues);
+}
+
+function sameStrings(left: string[], right: string[]): boolean {
+	return (
+		left.length === right.length &&
+		left.every((value, index) => value === right[index])
+	);
+}
+
+function validateStepSemanticRecheck(
+	assessment: StepSemanticAssessment,
+	index: number,
+	input: PlanAssessmentInput,
+): void {
+	if (assessment.recheck === undefined) return;
+	if (
+		!assessment.recheck ||
+		typeof assessment.recheck !== "object" ||
+		Array.isArray(assessment.recheck)
+	) {
+		throw new TaskTransitionError(
+			`Semantic assessment result ${index + 1} has invalid recheck metadata`,
 		);
 	}
-	issues.push(
-		...planDiagnosisIssues(assessment.diagnosis, assessment.decision),
+	validateSemanticProvenance(
+		assessment.recheck.provenance,
+		"Semantic step recheck",
 	);
-	return issues;
+	const step = input.steps[index];
+	if (!step) return;
+	if (
+		assessment.recheck.provenance.inputHash !==
+		hashPlanAssessmentInput(
+			isolatedStepInput(input, step),
+			assessment.recheck.provenance.promptVersion,
+		)
+	) {
+		throw new TaskTransitionError(
+			`Semantic assessment result ${index + 1} recheck input hash does not match its step`,
+		);
+	}
 }
 
 function createPlanSteps(
@@ -1425,8 +1535,15 @@ function createPlanStep(
 		}
 	}
 	if (semanticAssessment?.decision === "rejected") {
+		const issues =
+			semanticAssessment.issues.join("; ") ||
+			"model confidence was insufficient";
+		const diagnostics =
+			semanticAssessment.confidence >= MIN_SEMANTIC_CONFIDENCE
+				? `; judgments: ${formatStepJudgmentDiagnostics(semanticAssessment)}`
+				: "";
 		throw new TaskTransitionError(
-			`Plan step ${index + 1} failed semantic assessment: ${semanticAssessment.issues.join("; ") || "model confidence was insufficient"}. ${PLAN_REPAIR_GUIDANCE}`,
+			`Plan step ${index + 1} failed semantic assessment: ${issues}${diagnostics}. ${PLAN_REPAIR_GUIDANCE}`,
 		);
 	}
 	const granularityCheck = semanticAssessment
@@ -1484,10 +1601,11 @@ function createPlanStep(
 			: "pending";
 	const idPrefix = options.idPrefix ?? taskId;
 	const stepNumber = (options.startIndex ?? 1) + index;
+	const id = options.idPrefix
+		? `${idPrefix}.${stepNumber}`
+		: `${taskId}-S${stepNumber}`;
 	return {
-		id: options.idPrefix
-			? `${idPrefix}.${stepNumber}`
-			: `${taskId}-S${stepNumber}`,
+		id,
 		taskId,
 		text,
 		expectedOutput,
@@ -1502,9 +1620,54 @@ function createPlanStep(
 		evidenceRequired: step.evidenceRequired ?? true,
 		allowedActions: step.allowedActions ?? [],
 		planQuality,
+		evidenceContract: createStepEvidenceContract(
+			id,
+			expectedOutput,
+			linkedCriteria,
+			step.allowedActions ?? [],
+		),
 		...(semanticAssessment ? { semanticAssessment } : {}),
 		...(status === "active" ? { startedAt: createdAt } : {}),
 	};
+}
+
+function createStepEvidenceContract(
+	stepId: string,
+	expectedOutput: string,
+	criterionIds: string[],
+	verificationHints: string[],
+): StepEvidenceContract {
+	return {
+		version: EVIDENCE_CONTRACT_VERSION,
+		id: `${stepId}-V1`,
+		stepId,
+		claim: expectedOutput,
+		observationRequirement:
+			"Record the actual observed result of the verification action and show how it establishes the claim.",
+		criterionIds: [...criterionIds],
+		verificationHints: [...verificationHints],
+	};
+}
+
+export function getStepEvidenceContract(
+	step: Pick<
+		TaskStep,
+		| "id"
+		| "expectedOutput"
+		| "criterionIds"
+		| "allowedActions"
+		| "evidenceContract"
+	>,
+): StepEvidenceContract {
+	return (
+		step.evidenceContract ??
+		createStepEvidenceContract(
+			step.id,
+			step.expectedOutput,
+			step.criterionIds,
+			step.allowedActions,
+		)
+	);
 }
 
 function semanticGranularityCheck(
@@ -1716,9 +1879,13 @@ function updatePlanStep(
 	for (const evidenceId of event.stepEvidenceIds ?? []) {
 		requireEvidence(task, evidenceId);
 	}
+	// The observation itself supplied authoritative step links. A later
+	// bare ID in an old step update must not pull in a different step's run.
 	const nextEvidenceIds = unique([
 		...currentStep.evidenceIds,
-		...(event.stepEvidenceIds ?? []),
+		...(event.stepEvidenceIds ?? []).filter(
+			(id) => !unresolvedEvidenceCollision(task, id),
+		),
 	]);
 	if (
 		event.stepStatus === "done" &&
@@ -1817,6 +1984,18 @@ function resolveTaskWarnings(task: Task, warnings: string[]): void {
 		const trimmed = warning.trim();
 		if (!trimmed) continue;
 		const before = task.warnings.length;
+		// Acknowledgement permits new explicit links. It must not retroactively
+		// validate ambiguous references from the old session.
+		if (
+			task.warnings.some(
+				(w) => w.startsWith(COLLISION_WARNING) && w.startsWith(trimmed),
+			)
+		) {
+			for (const evidence of task.evidence) {
+				if (evidence.supersedesEvidenceIds?.length)
+					evidence.supersedesEvidenceIds = effectiveSupersedes(task, evidence);
+			}
+		}
 		task.warnings = task.warnings.filter(
 			(existing) => existing !== trimmed && !existing.startsWith(trimmed),
 		);
@@ -1866,6 +2045,12 @@ function validateCompletion(
 	}
 	if (task.evidence.length === 0 && !forceReason)
 		throw new TaskTransitionError(`Task ${task.id} has no evidence`);
+	const collision = unresolvedEvidenceCollision(task);
+	if (collision && !forceReason) {
+		throw new TaskTransitionError(
+			`Task ${task.id} needs evidence review: ${collision}`,
+		);
+	}
 	const unresolvedDriftWarning = task.warnings.find((warning) =>
 		/^(off_plan|scope_change):/.test(warning),
 	);
@@ -1978,6 +2163,7 @@ function validateStatusTransition(
 		TaskEvent,
 		{ type: "task.updated" | "task.completed" | "task.cancelled" }
 	>,
+	blocker?: TaskUpdateBlocker,
 ): void {
 	const current = task.status;
 	if (current === nextStatus) return;
@@ -2014,11 +2200,7 @@ function validateStatusTransition(
 	) {
 		throw new TaskTransitionError("Cancelling a task requires a reason");
 	}
-	if (
-		nextStatus === "blocked" &&
-		event.type === "task.updated" &&
-		!event.blocker
-	) {
+	if (nextStatus === "blocked" && event.type === "task.updated" && !blocker) {
 		throw new TaskTransitionError(
 			"Blocking a task requires blocker details",
 			"status_transition",
@@ -2127,8 +2309,7 @@ function validateEvidenceSupersession(
 	task: Task,
 	evidence: TaskEvidence,
 ): void {
-	const supersededIds = evidence.supersedesEvidenceIds ?? [];
-	if (supersededIds.length === 0) {
+	if (!evidence.supersedesEvidenceIds?.length) {
 		if (evidence.supersessionReason) {
 			throw new TaskTransitionError(
 				"Evidence supersession reason requires supersedes_evidence_ids",
@@ -2149,7 +2330,7 @@ function validateEvidenceSupersession(
 	if (!evidence.supersessionReason) {
 		throw new TaskTransitionError("Evidence supersession reason is required");
 	}
-	for (const supersededId of supersededIds) {
+	for (const supersededId of effectiveSupersedes(task, evidence)) {
 		if (supersededId === evidence.id) {
 			throw new TaskTransitionError("Evidence cannot supersede itself");
 		}
@@ -2165,7 +2346,7 @@ function validateEvidenceSupersession(
 			);
 		}
 		const existingReplacement = task.evidence.find((item) =>
-			(item.supersedesEvidenceIds ?? []).includes(supersededId),
+			effectiveSupersedes(task, item).includes(supersededId),
 		);
 		if (existingReplacement) {
 			throw new TaskTransitionError(
@@ -2181,7 +2362,7 @@ export function isEvidenceSuperseded(task: Task, evidenceId: string): boolean {
 			getEvidenceRole(item) === "acceptance" &&
 			item.passed === true &&
 			Boolean(item.supersessionReason?.trim()) &&
-			(item.supersedesEvidenceIds ?? []).includes(evidenceId),
+			effectiveSupersedes(task, item).includes(evidenceId),
 	);
 }
 
@@ -2214,7 +2395,10 @@ function isActiveAcceptanceEvidence(
 function validateEvidence(
 	evidence: TaskEvidence,
 	requireSemanticAssessment: boolean,
-	contract?: EvidenceContract,
+	contract: EvidenceContract | undefined,
+	task: Task,
+	stepIds: string[],
+	criterionIds: string[],
 ): void {
 	if (
 		evidence.contractVersion !== undefined &&
@@ -2292,6 +2476,9 @@ function validateEvidence(
 			evidence,
 			requireSemanticAssessment,
 			contract,
+			task,
+			stepIds,
+			criterionIds,
 		);
 	}
 	if (evidence.type !== "note" && evidence.references.length === 0) {
@@ -2337,8 +2524,13 @@ function validateEvidenceQualityScore(evidence: TaskEvidence): void {
 function getEvidenceQualityIssues(evidence: TaskEvidence): string[] {
 	const issues: string[] = [];
 	if (!evidence.quality.source.trim()) issues.push("source is required");
-	if (!evidence.quality.reproducible)
-		issues.push("evidence must be reproducible");
+	if (!evidence.quality.reproducible) {
+		issues.push(
+			evidence.type === "user_acceptance"
+				? "evidence must be reproducible: cite the recorded reply and describe how to verify it before setting quality.reproducible to true"
+				: "evidence must be reproducible",
+		);
+	}
 	if (evidence.quality.artifactRefs.length === 0)
 		issues.push("artifactRefs are required");
 	if (
@@ -2359,7 +2551,10 @@ function validateEvidenceSemanticAssessment(
 	assessment: EvidenceSemanticAssessment | undefined,
 	evidence: TaskEvidence,
 	required: boolean,
-	contract?: EvidenceContract,
+	contract: EvidenceContract | undefined,
+	task: Task,
+	stepIds: string[],
+	criterionIds: string[],
 ): void {
 	if (
 		!assessment ||
@@ -2433,12 +2628,66 @@ function validateEvidenceSemanticAssessment(
 	) {
 		throw new TaskTransitionError("Evidence semantic diagnosis is invalid");
 	}
+	const structuredPrompt =
+		assessment.provenance.promptVersion === EVIDENCE_PROMPT_VERSION ||
+		assessment.provenance.promptVersion === EVIDENCE_RECHECK_PROMPT_VERSION;
+	if (assessment.judgments) {
+		let derived: Pick<
+			EvidenceSemanticAssessment,
+			"decision" | "confidence" | "issues"
+		>;
+		try {
+			derived = deriveEvidenceSemanticResult(assessment.judgments);
+		} catch {
+			throw new TaskTransitionError(
+				"Evidence semantic assessment judgments are invalid",
+			);
+		}
+		if (
+			derived.decision !== assessment.decision ||
+			derived.confidence !== assessment.confidence ||
+			!sameStrings(derived.issues, assessment.issues)
+		) {
+			throw new TaskTransitionError(
+				"Evidence semantic assessment is inconsistent with its judgments",
+			);
+		}
+	} else if (structuredPrompt) {
+		throw new TaskTransitionError(
+			"Structured evidence semantic assessment requires typed judgments",
+		);
+	}
+	if (assessment.contract) {
+		// Upstream single-step contracts are replayed, never newly recorded here.
+		const { stepId } = assessment.contract;
+		if (stepIds.length > 0 && !stepIds.includes(stepId)) {
+			throw new TaskTransitionError(
+				"Evidence contract does not target a linked plan step",
+			);
+		}
+		validateEvidenceContract(
+			assessment.contract,
+			stepIds.length === 1
+				? task.planSteps.find((step) => step.id === stepId)
+				: undefined,
+			criterionIds,
+		);
+	} else if (
+		structuredPrompt &&
+		stepIds.length > 0 &&
+		assessment.contractVersion === undefined
+	) {
+		throw new TaskTransitionError(
+			"Structured evidence semantic assessment requires the linked step contract",
+		);
+	}
 	const expectedHash = hashEvidenceAssessmentInput({
 		...(contract ? { contract } : {}),
 		type: evidence.type,
 		level: evidence.level,
 		summary: evidence.summary,
 		references: evidence.references,
+		...(assessment.contract ? { stepContract: assessment.contract } : {}),
 		quality: evidence.quality,
 	});
 	if (
@@ -2453,49 +2702,71 @@ function validateEvidenceSemanticAssessment(
 		assessment.decision !== "supported" ||
 		assessment.confidence < MIN_SEMANTIC_CONFIDENCE
 	) {
+		const reason =
+			assessment.decision === "unsupported"
+				? "unsupported: the observed result does not establish the passing claim"
+				: "uncertain: could not determine whether the observed result supports the passing claim";
 		throw new TaskTransitionError(
-			`Passing evidence failed semantic assessment: ${assessment.issues.join("; ") || assessment.decision}. Unsupported claim: ${assessment.diagnosis?.claim ?? evidence.summary}. Missing or contradicting observation: ${assessment.diagnosis?.missingObservation ?? "supply a specific inspected result supporting the targeted step output and linked criterion meanings; references or expectations alone do not establish the claim"}. Inspect retained artifacts; do not replay a consumed paid operation.`,
+			`Passing evidence failed semantic assessment: ${[reason, ...assessment.issues.filter((issue) => issue !== "uncertain")].join("; ")}. Unsupported claim: ${assessment.diagnosis?.claim ?? evidence.summary}. Missing or contradicting observation: ${assessment.diagnosis?.missingObservation ?? "supply a specific inspected result supporting the targeted step output and linked criterion meanings; references or expectations alone do not establish the claim"}. Inspect retained artifacts; do not replay a consumed paid operation.`,
+		);
+	}
+}
+
+function validateEvidenceContract(
+	contract: StepEvidenceContract,
+	linkedStep: TaskStep | undefined,
+	criterionIds: string[],
+): void {
+	if (
+		!contract ||
+		typeof contract !== "object" ||
+		Array.isArray(contract) ||
+		contract.version !== EVIDENCE_CONTRACT_VERSION ||
+		typeof contract.id !== "string" ||
+		!contract.id.trim() ||
+		typeof contract.stepId !== "string" ||
+		!contract.stepId.trim() ||
+		typeof contract.claim !== "string" ||
+		!contract.claim.trim() ||
+		typeof contract.observationRequirement !== "string" ||
+		!contract.observationRequirement.trim() ||
+		!Array.isArray(contract.criterionIds) ||
+		!contract.criterionIds.every((value) => typeof value === "string") ||
+		!Array.isArray(contract.verificationHints) ||
+		!contract.verificationHints.every((value) => typeof value === "string")
+	) {
+		throw new TaskTransitionError("Evidence contract is invalid");
+	}
+	if (!linkedStep) return;
+	const expected = getStepEvidenceContract(linkedStep);
+	if (
+		contract.id !== expected.id ||
+		contract.stepId !== expected.stepId ||
+		contract.claim !== expected.claim ||
+		contract.observationRequirement !== expected.observationRequirement ||
+		!sameStrings(contract.criterionIds, expected.criterionIds) ||
+		!sameStrings(contract.verificationHints, expected.verificationHints) ||
+		(criterionIds.length > 0 &&
+			!criterionIds.every((criterionId) =>
+				contract.criterionIds.includes(criterionId),
+			))
+	) {
+		throw new TaskTransitionError(
+			"Evidence contract does not match the linked plan step",
 		);
 	}
 }
 
 function validateSemanticProvenance(provenance: unknown, label: string): void {
-	if (
-		!provenance ||
-		typeof provenance !== "object" ||
-		Array.isArray(provenance)
-	) {
-		throw new TaskTransitionError(`${label} provenance is invalid`);
-	}
-	const value = provenance as Record<string, unknown>;
-	if (value.version !== SEMANTIC_ASSESSMENT_VERSION) {
+	const problem = semanticProvenanceProblem(provenance);
+	if (!problem) return;
+	if (problem === "unsupported_version") {
+		const value = provenance as Record<string, unknown>;
 		throw new TaskTransitionError(
 			`Unsupported semantic assessment version: ${String(value.version)}`,
 		);
 	}
-	if (
-		typeof value.strategy !== "string" ||
-		!SEMANTIC_ASSESSMENT_STRATEGIES.has(value.strategy) ||
-		typeof value.provider !== "string" ||
-		!value.provider.trim() ||
-		typeof value.model !== "string" ||
-		!value.model.trim() ||
-		typeof value.promptVersion !== "string" ||
-		!value.promptVersion.trim() ||
-		typeof value.inputHash !== "string" ||
-		!SHA256_HEX_PATTERN.test(value.inputHash) ||
-		typeof value.assessedAt !== "string" ||
-		!isIsoTimestamp(value.assessedAt)
-	) {
-		throw new TaskTransitionError(`${label} provenance is invalid`);
-	}
-}
-
-function isIsoTimestamp(value: string): boolean {
-	const timestamp = Date.parse(value);
-	return (
-		Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value
-	);
+	throw new TaskTransitionError(`${label} provenance is invalid`);
 }
 
 function isSemanticCountChoice(

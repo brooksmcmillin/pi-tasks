@@ -45,15 +45,19 @@ async function harness(input: EvidenceAssessmentInput, supported = true) {
 					);
 					return {
 						provider: "test",
-						model: "contract-transport-fixture",
+						model: model.id,
 						stopReason: "stop",
 						timestamp: Date.now(),
-						answers: {
-							passing_evidence_supported: {
-								type: "bool",
-								probability: supported ? 0.95 : 0.05,
-							},
-						},
+						answers: Object.fromEntries(
+							Object.keys(context.questions).map((name) => [
+								name,
+								{
+									type: "bool" as const,
+									probability:
+										supported || name !== "claimSupported" ? 0.95 : 0.05,
+								},
+							]),
+						),
 					};
 				}
 				return classify(model, context, options);
