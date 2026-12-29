@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Disposable repository; the GitHub API is stubbed.
+set -euo pipefail
+git_vars=$(git rev-parse --local-env-vars)
+unset $git_vars
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME=$tmp GIT_CONFIG_NOSYSTEM=1
+cd "$tmp"
+git init -q -b main repo
+cd repo
+git config user.name Fixture
+git config user.email fixture@example.com
+git commit -q --allow-empty -m base
+git switch -qc incoming
+echo upstream > file
+git add file
+git commit -qm upstream
+sha=$(git rev-parse HEAD)
+git switch -q main
+
+gh() {
+	[[ $1 == api && $3 == --jq && -z ${api_down:-} ]] || return 1
+	jq -r "$4" "$HOME/pulls.json"
+}
+export -f gh
+pulls() { # head ref, head label, head SHA, merged_at
+	jq -n --arg ref "$1" --arg label "$2" --arg sha "$3" --argjson merged "$4" \
+		'[{merged_at: $merged, head: {ref: $ref, label: $label, sha: $sha}}]' > "$HOME/pulls.json"
+}
+check() { "$root/scripts/check-sync-history"; }
+reject() {
+	if check 2> "$tmp/error"; then echo "Unexpected success: $1" >&2; exit 1; fi
+}
+other=0000000000000000000000000000000000000000
+branch=sync/upstream-${sha:0:12}
+
+git merge -q --squash incoming
+git commit -qm 'squashed sync'
+pulls feature brooksmcmillin:feature "$other" '"2026-01-01"'
+check # Ordinary PRs may be squashed.
+pulls "$branch" "brooksmcmillin:$branch" "$other" null
+check # Closed without merging.
+pulls "$branch" "brooksmcmillin:$branch" "$other" '"2026-01-01"'
+reject 'squashed integration'
+grep -q "${sha:0:12} is not in main" "$tmp/error"
+pulls main nczz:main "$sha" '"2026-01-01"'
+reject 'squashed proposal'
+export api_down=1
+reject 'API failure'
+unset api_down
+
+# The documented repair restores ancestry without changing files.
+tree=$(git rev-parse 'HEAD^{tree}')
+git merge -q -s ours -m repair "$sha"
+[[ $(git rev-parse 'HEAD^{tree}') == "$tree" ]]
+check
+pulls "$branch" "brooksmcmillin:$branch" "$other" '"2026-01-01"'
+check
+echo 'Sync history fixture passed (GitHub API stubbed)'

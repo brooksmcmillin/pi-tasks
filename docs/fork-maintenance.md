@@ -74,3 +74,27 @@ The release gate compares `dist/` with a clean temporary build, so obsolete trac
 On macOS, if Git fingerprint tests time out, retain the failures and compare with the unchanged fork base. With Node 22 selected and `PI_SDK_ROOT` exported, use `PATH="$(dirname "$(xcrun --find git)"):$PATH" VITEST_MAX_WORKERS=2 scripts/check-upstream-sync "$sha"` to run the full gate with direct developer Git and fewer workers. Check `node -v` and `git --version` under that PATH. Keep timeouts unchanged; a passing rerun does not establish the original cause.
 
 Commit the merge with the upstream parent intact. Link the proposal in the integration PR against **fork main**. Use a merge commit, not squash or rebase. After delivery, fetch `origin main` and verify `git merge-base --is-ancestor "$sha" origin/main` before retiring the proposal. Recheck its head for newer changes. Generate an up-to-date inventory with `git diff --no-renames --name-status "$sha" origin/main` rather than maintaining a path list.
+
+### If a sync was squashed
+
+GitHub cannot disable squash for sync PRs alone. After each push to `main`, the [Sync history workflow](../.github/workflows/sync-history.yml) fails if a merged sync PR's upstream commit is missing. It recognizes `sync/upstream-<12-hex>` branches and proposals from `nczz:main`, so keep the branch name the helper creates. It detects a squash or rebase merge but cannot prevent one.
+
+Do not force-push. If `main` already has the sync's correct content, record the missing upstream parent without changing files:
+
+```sh
+git fetch origin main && git fetch upstream main
+git switch -c repair/sync-history origin/main
+git merge -s ours <full-upstream-sha>
+git diff --exit-code origin/main HEAD
+```
+
+Use the exact commit that was synced, not a newer upstream tip: `-s ours` marks everything up to it as merged. Open a PR and merge it with a merge commit. The workflow keeps failing until the commit is in `main`.
+
+## Branch protection
+
+Two repository rulesets protect `main` (`gh api repos/brooksmcmillin/pi-tasks/rulesets`):
+
+- **Require CI on main**: `release-check` from GitHub Actions must pass. Repository admins can bypass this on a pull request only, for failures unrelated to the PR such as a new Pi SDK release or audit advisory. Direct pushes cannot bypass it.
+- **Protect main history**: no force pushes or deletion, with no bypass.
+
+Renaming the `release-check` job requires updating the first ruleset, or every PR will wait for a check that never runs.
