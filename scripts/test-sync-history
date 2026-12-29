@@ -19,10 +19,12 @@ git add file
 git commit -qm upstream
 sha=$(git rev-parse HEAD)
 git switch -q main
+git remote add origin .
 
 gh() {
 	[[ $1 == api && $3 == --jq && -z ${api_down:-} ]] || return 1
 	jq -r "$4" "$HOME/pulls.json"
+	if [[ " $* " == *' --paginate '* && -e $HOME/page2.json ]]; then jq -r "$4" "$HOME/page2.json"; fi
 }
 export -f gh
 pulls() { # head ref, head label, head SHA, merged_at
@@ -47,6 +49,11 @@ reject 'squashed integration'
 grep -q "${sha:0:12} is not in main" "$tmp/error"
 pulls main nczz:main "$sha" '"2026-01-01"'
 reject 'squashed proposal'
+mv "$HOME/pulls.json" "$HOME/page2.json"
+pulls feature brooksmcmillin:feature "$other" '"2026-01-01"'
+reject 'squashed sync on a later page'
+rm "$HOME/page2.json"
+pulls main nczz:main "$sha" '"2026-01-01"'
 export api_down=1
 reject 'API failure'
 unset api_down
@@ -56,6 +63,10 @@ tree=$(git rev-parse 'HEAD^{tree}')
 git merge -q -s ours -m repair "$sha"
 [[ $(git rev-parse 'HEAD^{tree}') == "$tree" ]]
 check
+git switch -q --detach HEAD^
+check # An older run must still see syncs merged since.
+git switch -q main
+cp "$HOME/pulls.json" "$HOME/page2.json"
 pulls "$branch" "brooksmcmillin:$branch" "$other" '"2026-01-01"'
-check
+check | grep -F 'for 1 sync commit(s)' # Proposal and integration PRs share one commit.
 echo 'Sync history fixture passed (GitHub API stubbed)'
