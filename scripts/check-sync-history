@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Fail if a merged sync PR's upstream commit is missing from main, as after a squash or rebase merge.
+set -euo pipefail
+repo=${GITHUB_REPOSITORY:-brooksmcmillin/pi-tasks}
+# Integration branches from prepare-upstream-sync carry the upstream SHA; proposals use upstream main itself.
+syncs=$(gh api "repos/$repo/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100" --jq '
+	.[] | select(.merged_at)
+	| (.head.ref | capture("^sync/upstream-(?<sha>[0-9a-f]{12})$").sha)
+		// (select(.head.label == "nczz:main") | .head.sha[0:12])
+	| tostring' --paginate | sort -u)
+# Fetch after listing: this run's commit may predate a listed sync.
+git fetch -q origin main
+main=$(git rev-parse FETCH_HEAD)
+missing=0
+for sha in $syncs; do
+	if ! git merge-base --is-ancestor "$sha" "$main" 2>/dev/null; then
+		echo "Upstream commit $sha is not in main; see 'If a sync was squashed' in docs/fork-maintenance.md" >&2
+		missing=1
+	fi
+done
+[[ $missing -eq 0 ]] || exit 1
+echo "Upstream history present for $(wc -w <<< "$syncs" | tr -d ' ') sync commit(s)"

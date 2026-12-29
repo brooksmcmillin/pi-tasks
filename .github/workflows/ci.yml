@@ -18,6 +18,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: scripts/test-upstream-sync
+      - run: scripts/test-sync-history
       - run: scripts/test-release-isolation
       - run: npm ci
       - name: Install native Pi SDK
